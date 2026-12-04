@@ -1,0 +1,5 @@
+node_modules/
+tmp/
+.spec_render/
+ui-mockups/
+*.docx

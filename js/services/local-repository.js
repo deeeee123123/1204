@@ -1,0 +1,108 @@
+import { defaultPreferences, ownerEmail, platforms, seedTitles, sharedTags } from "../data/mock-data.js";
+
+const STORAGE_KEY = "muse-picks-demo-v1";
+
+const clone = value => JSON.parse(JSON.stringify(value));
+
+const initialState = () => ({
+  catalog: { titles: clone(seedTitles), sharedTags: clone(sharedTags), platforms: clone(platforms) },
+  profiles: {
+    guest: { preferences: clone(defaultPreferences), interactions: {}, privateTags: [] },
+    users: {}
+  },
+  adminEmails: [ownerEmail],
+  tagRequests: [],
+  reports: [],
+  auditLog: [],
+  sessionEmail: null
+});
+
+export class LocalRepository {
+  constructor(storage = globalThis.localStorage, key = STORAGE_KEY) {
+    this.storage = storage || null;
+    this.key = key;
+    this.memoryValue = null;
+  }
+
+  readState() {
+    if (this.storage) {
+      try {
+        const saved = this.storage.getItem(this.key);
+        if (saved) return { ...initialState(), ...JSON.parse(saved) };
+      } catch {
+        // A damaged demo cache is replaced with its local seed on the next write.
+      }
+    }
+    if (!this.memoryValue) this.memoryValue = initialState();
+    return clone(this.memoryValue);
+  }
+
+  writeState(state) {
+    const safe = clone(state);
+    if (this.storage) this.storage.setItem(this.key, JSON.stringify(safe));
+    this.memoryValue = safe;
+    return clone(safe);
+  }
+
+  update(mutator) {
+    const state = this.readState();
+    const result = mutator(state);
+    this.writeState(state);
+    return result === undefined ? clone(state) : clone(result);
+  }
+
+  getCatalog() {
+    return this.readState().catalog;
+  }
+
+  saveCatalog(catalog) {
+    return this.update(state => { state.catalog = catalog; });
+  }
+
+  getProfile(identity = "guest") {
+    const state = this.readState();
+    if (identity === "guest") return state.profiles.guest;
+    const key = identity.replace(/^user:/, "").toLowerCase();
+    if (!state.profiles.users[key]) {
+      state.profiles.users[key] = { preferences: clone(defaultPreferences), interactions: {}, privateTags: [] };
+      this.writeState(state);
+    }
+    return state.profiles.users[key];
+  }
+
+  saveProfile(identity, profile) {
+    return this.update(state => {
+      if (identity === "guest") state.profiles.guest = profile;
+      else state.profiles.users[identity.replace(/^user:/, "").toLowerCase()] = profile;
+    });
+  }
+
+  getSessionEmail() {
+    return this.readState().sessionEmail;
+  }
+
+  setSessionEmail(email) {
+    return this.update(state => { state.sessionEmail = email ? email.toLowerCase() : null; });
+  }
+
+  getAdminEmails() {
+    return this.readState().adminEmails;
+  }
+
+  setAdminEmails(emails) {
+    return this.update(state => { state.adminEmails = [...new Set(emails.map(v => v.toLowerCase()))]; });
+  }
+
+  getTagRequests() { return this.readState().tagRequests; }
+  saveTagRequests(items) { return this.update(state => { state.tagRequests = items; }); }
+  getReports() { return this.readState().reports; }
+  saveReports(items) { return this.update(state => { state.reports = items; }); }
+  getAuditLog() { return this.readState().auditLog; }
+  saveAuditLog(items) { return this.update(state => { state.auditLog = items; }); }
+
+  reset() {
+    this.writeState(initialState());
+  }
+}
+
+export { STORAGE_KEY };

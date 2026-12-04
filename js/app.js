@@ -1,0 +1,662 @@
+import { accessTypeLabels, endingOptions, hardExclusionOptions, ownerEmail } from "./data/mock-data.js";
+import { MockAuthService } from "./services/auth-service.js";
+import { MockCatalogService } from "./services/catalog-service.js";
+import { LocalRepository } from "./services/local-repository.js";
+import { getRecommendations } from "./services/recommendation-engine.js?v=minimum-three-matches";
+
+const app = document.querySelector("#app");
+const toastRoot = document.querySelector("#toast-root");
+const repository = new LocalRepository();
+const auth = new MockAuthService(repository);
+const catalog = new MockCatalogService(repository, auth);
+const state = { modal: null, editingTitleId: null, editingTagId: null, toastTimer: null };
+
+const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+}[char]));
+const routePath = () => decodeURIComponent((location.hash.replace(/^#\/?/, "") || "welcome").split("?")[0]);
+const go = path => { location.hash = "/" + path.replace(/^\//, ""); };
+const getUser = () => auth.currentUser();
+const identity = () => getUser() ? "user:" + getUser().email : "guest";
+const profile = () => catalog.getProfile(identity());
+const saveProfile = value => catalog.saveProfile(identity(), value);
+const isAdmin = () => Boolean(getUser() && auth.isAdmin(getUser().email));
+const isOwner = () => Boolean(getUser() && auth.isOwner(getUser().email));
+const titleById = id => catalog.listTitles().find(title => title.id === id);
+const titleTypeName = title => title.titleType === "series" ? "影集" : "電影";
+const providerName = id => catalog.listPlatforms().find(item => item.id === id)?.name || "其他平台";
+const formatLength = title => title.titleType === "series"
+  ? (title.episodeCount || "—") + " 集" + (title.episodeRuntimeMinutes ? " · 單集約 " + title.episodeRuntimeMinutes + " 分鐘" : "")
+  : (title.runtimeMinutes || "片長待補") + (title.runtimeMinutes ? " 分鐘" : "");
+const localDate = value => value ? new Date(value).toLocaleDateString("zh-TW") : "尚未確認";
+const statusName = status => ({ pending: "待審核", approved: "已核准", rejected: "已退回", resolved: "已處理", confirmed: "已確認", archived: "已下架" }[status] || status || "—");
+
+function notify(message, error = false) {
+  window.clearTimeout(state.toastTimer);
+  toastRoot.innerHTML = '<div class="toast' + (error ? ' error' : '') + '" role="status">' + esc(message) + '</div>';
+  state.toastTimer = window.setTimeout(() => { toastRoot.innerHTML = ""; }, 3200);
+}
+
+function chip(label, name, value, checked, type = "checkbox") {
+  return '<label class="choice-chip"><input type="' + type + '" name="' + esc(name) + '" value="' + esc(value) + '"' +
+    (checked ? " checked" : "") + '><span>' + esc(label) + '</span></label>';
+}
+
+function poster(title, extraClass = "") {
+  return '<div class="poster ' + extraClass + '" aria-label="' + esc(title.title + " 示意封面") + '">' +
+    '<div class="poster-art ' + esc(title.art || "tide") + '"></div>' +
+    '<span class="poster-type">' + titleTypeName(title) + " · " + esc((title.sharedTagIds || []).slice(0, 2).map(id => catalog.listSharedTags().find(tag => tag.id === id)?.name || id).join("／")) + '</span>' +
+    '<div class="poster-copy"><h3>' + esc(title.title) + '</h3><small>' + esc(title.originalTitle || "") + '</small></div></div>';
+}
+
+function renderHeader() {
+  const user = getUser();
+  const current = routePath();
+  const isCurrent = key => current === key || current.startsWith(key + "/") || (key === "recommendations" && current.startsWith("detail/"));
+  const savedCount = Object.values(profile().interactions || {}).filter(item => item.favorite).length;
+  return '<header class="site-header">' +
+    '<a class="brand" href="#/welcome" aria-label="幕選首頁"><span class="brand-mark">幕</span><span class="brand-copy"><strong>幕選</strong><small>故事，剛好對味</small></span></a>' +
+    '<nav class="primary-nav" aria-label="主要導覽">' +
+    '<a class="nav-link" href="#/recommendations" ' + (isCurrent("recommendations") ? 'aria-current="page"' : "") + '>為你推薦</a>' +
+    '<a class="nav-link" href="#/preferences" ' + (isCurrent("preferences") ? 'aria-current="page"' : "") + '>偏好設定</a>' +
+    '<a class="nav-link" href="#/saved" ' + (isCurrent("saved") ? 'aria-current="page"' : "") + '>稍後想看 <span class="small"> ' + savedCount + '</span></a>' +
+    (isAdmin() ? '<a class="nav-link" href="#/admin" ' + (isCurrent("admin") ? 'aria-current="page"' : "") + '>管理後台</a>' : "") +
+    '</nav>' +
+    '<div class="header-actions"><span class="session-label"><i class="session-dot ' + (user ? "signed" : "") + '"></i>' + (user ? esc(user.email) : "訪客體驗") + '</span>' +
+    (user ? '<button class="btn btn-secondary btn-small" data-action="sign-out">登出</button>' :
+      '<button class="btn btn-secondary" data-action="open-login">登入以同步</button>') +
+    '</div></header>';
+}
+
+function renderDemoBanner() {
+  return '<div class="demo-banner"><strong>前端示範資料</strong><span>作品、心得與平台供應均為模擬內容，並非即時或實際授權資訊。</span></div>';
+}
+
+function renderFooter() {
+  return '<footer class="site-footer"><span>幕選 · 讓下一部作品，更像是為你挑的。</span><span>資料來源透明，觀看方式清楚。</span></footer>';
+}
+
+function renderWelcome() {
+  const result = getRecommendations(catalog.listTitles(), profile().preferences, profile().interactions, 3);
+  const preview = result.items.slice(0, 3).map(renderMovieCard).join("");
+  return '<main class="page-content">' +
+    '<section class="hero"><div class="hero-copy"><p class="eyebrow">YOUR NEXT STORY</p><h1>今晚，挑一部<br>真正對味的。</h1>' +
+    '<p class="lead">先用幾個偏好整理出可能合適的作品，再看推薦理由、觀眾心得與合法觀看方式。</p>' +
+    '<div class="button-row"><button class="btn btn-primary" data-action="start-exploring">開始探索 <span aria-hidden="true">→</span></button>' +
+    '<a class="btn btn-secondary" href="#/recommendations">看看推薦</a></div>' +
+    '<p class="small muted spacer-top">訪客也能開始；登入後的資料會另外保存，不會匯入訪客內容。</p></div>' +
+    '<div class="hero-art" role="img" aria-label="以海岸與月色呈現的故事封面示意"><span class="hero-art-label">每個故事，都有自己的時區</span></div></section>' +
+    '<section class="feature-strip" aria-label="探索流程">' +
+    '<article class="feature-card"><span class="feature-number">01</span><strong>選擇偏好</strong><p>類型、片長與結局走向可選擇或略過。</p></article>' +
+    '<article class="feature-card"><span class="feature-number">02</span><strong>先避開不想看的元素</strong><p>硬性排除會直接從候選作品移除。</p></article>' +
+    '<article class="feature-card"><span class="feature-number">03</span><strong>查看推薦與來源</strong><p>推薦理由、心得摘要及觀看資訊集中呈現。</p></article></section>' +
+    '<section class="home-preview"><div class="results-heading"><div><p class="eyebrow">A FEW STORIES TO START</p><h2>先看看可能適合你的作品</h2></div><a class="text-link" href="#/recommendations">查看全部推薦 →</a></div>' +
+    '<div class="result-grid">' + preview + '</div></section></main>';
+}
+
+function renderMovieCard(title) {
+  const p = profile();
+  const interaction = p.interactions?.[title.id] || {};
+  const availability = (title.availability || []).find(item => item.status === "confirmed");
+  const provider = availability ? providerName(availability.providerId) : "觀看資料待確認";
+  const tags = (title.sharedTagIds || []).map(id => catalog.listSharedTags().find(tag => tag.id === id)?.name || id);
+  return '<article class="card movie-card">' + poster(title) +
+    '<div class="movie-card-body"><p class="movie-meta">' + titleTypeName(title) + " · " + esc(title.releaseYear) + " · " + esc(formatLength(title)) + '</p>' +
+    '<h3 class="movie-title">' + esc(title.title) + '</h3>' +
+    '<div class="reason-list">' + (title.reasons || []).map(reason => '<span class="tag">' + esc(reason) + '</span>').join("") + '</div>' +
+    '<p class="movie-description">' + esc(title.synopsis) + '</p>' +
+    '<div class="digest-preview"><small>觀眾心得摘要</small><p>' + esc(title.positiveSummary || "資料待整理。") + '</p></div>' +
+    '<div class="availability-preview"><strong>' + esc(provider) + " · 示意" + '</strong><span class="' + (availability?.accessType === "rent" ? "rent" : "") + '">' + esc(availability ? accessTypeLabels[availability.accessType] : "狀態待確認") + '</span></div>' +
+    '<div class="movie-actions"><a class="btn btn-primary btn-small" href="#/detail/' + encodeURIComponent(title.id) + '">查看作品</a>' +
+    '<button class="btn btn-secondary btn-small" data-action="toggle-favorite" data-id="' + esc(title.id) + '">' + (interaction.favorite ? "已收藏" : "+ 收藏") + '</button></div>' +
+    '<div class="inline-actions"><button class="link-button" data-action="toggle-watched" data-id="' + esc(title.id) + '">' + (interaction.watched ? "已看過 ✓" : "看過了") + '</button>' +
+    '<button class="link-button" data-action="not-suitable" data-id="' + esc(title.id) + '">不合喜好</button></div></div></article>';
+}
+
+function renderSummary() {
+  const prefs = profile().preferences;
+  const selected = (prefs.genres || []).map(id => catalog.listSharedTags().find(tag => tag.id === id)?.name || id);
+  const ending = (prefs.endings || []).map(id => endingOptions.find(item => item.id === id)?.label || id);
+  const platforms = (prefs.selectedPlatforms || []).map(providerName);
+  return '<div class="summary-bar"><span class="summary-label">推薦依據</span>' +
+    (selected.length ? '<span class="summary-chip">類型 ' + esc(selected.join("、")) + '</span>' : '<span class="summary-chip">類型不限</span>') +
+    '<span class="summary-chip">電影 ' + (prefs.filmRuntime === "any" ? "片長不限" : esc(prefs.filmRuntime + " 分鐘內")) + '</span>' +
+    '<span class="summary-chip">影集單集 ' + (prefs.seriesRuntime === "any" ? "片長不限" : esc(prefs.seriesRuntime + " 分鐘內")) + '</span>' +
+    (ending.length ? '<span class="summary-chip">結局 ' + esc(ending.join("、")) + '</span>' : '<span class="summary-chip">結局不在意</span>') +
+    (prefs.actorAppeal ? '<span class="summary-chip">演員偏好</span>' : "") +
+    (platforms.length ? '<span class="summary-chip">平台 ' + esc(platforms.join("、")) + '</span>' : "") +
+    (prefs.onlySelectedPlatforms && platforms.length ? '<span class="summary-chip soft">僅看所選平台</span>' : "") +
+    ((prefs.hardExclusions || []).length ? '<span class="summary-chip soft">避雷條件已套用</span>' : "") +
+    '<a class="text-link" href="#/preferences" style="margin-left:auto">編輯偏好 →</a></div>';
+}
+
+function renderResultsAside() {
+  const prefs = profile().preferences;
+  const tags = profile().privateTags || [];
+  const selected = (prefs.genres || []).map(id => catalog.listSharedTags().find(item => item.id === id)?.name || id);
+  return '<aside class="results-aside"><section class="panel aside-card"><h3>你的觀影線索</h3><p class="small muted">偏好可以略過，也能隨時修改。</p>' +
+    '<div class="aside-section"><small>喜歡的方向</small><p>' + (selected.length ? selected.map(esc).join("、") : "不限") +
+    (tags.length ? " · 個人：" + tags.map(item => esc(item.name)).join("、") : "") + '</p></div>' +
+    '<div class="aside-section"><small>片長偏好</small><p>電影 ' + (prefs.filmRuntime === "any" ? "不限" : esc(prefs.filmRuntime + " 分鐘內")) +
+    " · 影集單集 " + (prefs.seriesRuntime === "any" ? "不限" : esc(prefs.seriesRuntime + " 分鐘內")) + '</p></div>' +
+    '<div class="aside-section"><small>演員偏好</small><p>' + (prefs.actorAppeal ? "外型吸引力列入匹配條件" : "未設定，不計入匹配") + '</p></div>' +
+    '<div class="aside-section"><label class="check-line"><input type="checkbox" data-action="include-watched"' + (prefs.includeWatched ? " checked" : "") + '> <span>包含看過作品</span></label>' +
+    '<small>已看作品預設隱藏</small></div></section>' +
+    '<section class="side-panel spacer-top"><h3>平台偏好</h3><p class="small muted">所選平台會列入偏好命中計算；勾選「只看所選平台」時，其他平台作品會直接排除。</p>' +
+    '<div class="watch-controls">' + catalog.listPlatforms().map(item => chip(item.name, "result-platform", item.id, (prefs.selectedPlatforms || []).includes(item.id))).join("") + '</div>' +
+    '<label class="check-line spacer-top"><input type="checkbox" data-action="only-platforms"' + (prefs.onlySelectedPlatforms ? " checked" : "") + '> <span>只看所選平台</span></label></section></aside>';
+}
+
+function renderRecommendations() {
+  const p = profile();
+  const result = getRecommendations(catalog.listTitles(), p.preferences, p.interactions, 5);
+  const cards = result.items.map(renderMovieCard).join("");
+  return '<main class="page-content"><div class="page-heading page-heading-row"><div><p class="eyebrow">YOUR NEXT STORY</p><h1>今晚，挑一部真正對味的。</h1><p class="lead">依照你的喜好，先整理出幾部值得認識的作品。每一部都附上推薦理由與觀看方式。</p></div>' +
+    '<div class="button-row"><a class="btn btn-secondary btn-small" href="#/preferences">快速探索 · 少一點盲猜</a></div></div>' +
+    renderSummary() +
+    '<div class="results-layout"><section><div class="results-heading"><div><h2>為你挑出的作品</h2><p>' + result.items.length + ' 部符合 · 每部至少符合 3 項偏好；設定不足 3 項時須全部符合</p></div></div>' +
+    (result.items.length ? '<div class="result-grid">' + cards + '</div>' :
+      '<div class="no-results"><h3>目前沒有符合條件的作品</h3><p>作品需符合至少 3 項已設定偏好；若設定不足 3 項，則須全部符合。硬性避雷仍會排除作品，你可以調整偏好後再試一次。</p><a class="btn btn-primary" href="#/preferences">調整偏好</a></div>') +
+    (result.items.length > 0 && result.needsBroaderPreferences ? '<div class="alert-note spacer-top"><strong>目前符合條件的作品不到 3 部</strong>可以放寬一般偏好查看更多；硬性排除不會自動取消。</div>' : "") +
+    '</section>' + renderResultsAside() + '</div></main>';
+}
+
+function renderPreferences() {
+  const prefs = profile().preferences;
+  const privateTags = profile().privateTags || [];
+  const tagRequests = catalog.listTagRequests().filter(item => item.requester === getUser()?.email);
+  return '<main class="page-content"><div class="page-heading"><p class="eyebrow">YOUR TASTE, YOUR RULES</p><h1>把喜好交給我們，不用一次答完。</h1><p class="lead">已設定偏好會用來篩選推薦：作品至少符合 3 項；若設定不足 3 項，則須全部符合。你明確避開的元素會直接排除。</p></div>' +
+    '<div class="prefs-layout"><section class="panel"><form id="prefs-form" class="preference-form">' +
+    '<section class="pref-section"><h2 class="section-title">你喜歡哪些類型？</h2><p class="section-note">可複選；類型用來尋找方向，不會限制你探索新類型。</p><div class="chip-list">' +
+    catalog.listSharedTags().filter(item => item.status !== "archived").map(item => chip(item.name, "genres", item.id, prefs.genres?.includes(item.id))).join("") + '</div></section>' +
+    '<section class="pref-section"><h2 class="section-title">偏好的片長</h2><p class="section-note">電影與影集可分開設定；不在意的項目可以略過。</p><div class="form-grid">' +
+    '<div><p class="small muted">電影</p><div class="chip-list">' + chip("120 分鐘內", "filmRuntime", "120", prefs.filmRuntime === "120", "radio") + chip("90 分鐘內", "filmRuntime", "90", prefs.filmRuntime === "90", "radio") + chip("長篇也可以", "filmRuntime", "any", prefs.filmRuntime === "any", "radio") + '</div></div>' +
+    '<div><p class="small muted">影集單集</p><div class="chip-list">' + chip("45 分鐘內", "seriesRuntime", "45", prefs.seriesRuntime === "45", "radio") + chip("30 分鐘內", "seriesRuntime", "30", prefs.seriesRuntime === "30", "radio") + chip("長篇也可以", "seriesRuntime", "any", prefs.seriesRuntime === "any", "radio") + '</div></div></div></section>' +
+    '<section class="pref-section"><h2 class="section-title">結局走向</h2><p class="section-note">使用無劇透的概略標籤，不顯示具體結局內容。</p><div class="chip-list">' +
+    endingOptions.map(item => chip(item.label, "endings", item.id, prefs.endings?.includes(item.id))).join("") + '</div></section>' +
+    '<section class="pref-section"><h2 class="section-title">演員偏好</h2><p class="section-note">勾選後會列入偏好匹配；未選時不計入匹配條件。</p>' +
+    '<label class="toggle-card"><span><strong>偏好演員外型吸引人的作品</strong><small>勾選後會計入推薦條件命中數。</small></span><input type="checkbox" name="actorAppeal" ' + (prefs.actorAppeal ? "checked" : "") + '></label></section>' +
+    '<section class="pref-section"><h2 class="section-title">想避開的元素</h2><p class="section-note">符合任一避雷條件的作品會從推薦中排除。</p><div class="chip-list">' +
+    hardExclusionOptions.map(item => chip(item.label, "hardExclusions", item.id, prefs.hardExclusions?.includes(item.id))).join("") + '</div></section>' +
+    '<section class="pref-section"><h2 class="section-title">個人標籤</h2><p class="section-note">私人標籤只影響你的探索；如想成為共用分類，可另外申請審核。</p>' +
+    '<div class="chip-list">' + (privateTags.length ? privateTags.map(item => '<span class="personal-tag">' + esc(item.name) + '<button type="button" aria-label="移除 ' + esc(item.name) + '" data-action="remove-private-tag" data-id="' + esc(item.id) + '">×</button></span>').join("") : '<span class="small muted">尚未新增個人標籤。</span>') + '</div>' +
+    '<div id="private-tag-form" class="inline-form"><label class="sr-only" for="new-private-tag">新增個人標籤</label><input id="new-private-tag" name="tagName" maxlength="20" placeholder="例如：慢熱、暖心收尾"><button class="btn btn-secondary btn-small" type="button" data-action="add-private-tag">＋ 新增個人標籤</button></div>' +
+    '<div class="button-row spacer-top"><a class="btn btn-secondary btn-small" href="#/category-request">申請成為共用分類</a>' +
+    (getUser() ? '<span class="small muted">我的申請：' + tagRequests.length + ' 件</span>' : '<span class="small muted">申請共用分類需先登入。</span>') + '</div></section>' +
+    '<section class="pref-section"><h2 class="section-title">已訂閱的平台（可選）</h2><p class="section-note">先優先顯示目前可直接觀看的作品。</p><div class="chip-list">' +
+    catalog.listPlatforms().map(item => chip(item.name, "selectedPlatforms", item.id, prefs.selectedPlatforms?.includes(item.id))).join("") + '</div>' +
+    '<label class="check-line spacer-top"><input type="checkbox" name="onlySelectedPlatforms" ' + (prefs.onlySelectedPlatforms ? "checked" : "") + '> <span>只顯示所選平台有提供的作品</span></label></section>' +
+    '<div class="form-footer"><a class="btn btn-secondary" href="#/recommendations">取消</a><button class="btn btn-primary" type="submit">儲存偏好並重新推薦 <span aria-hidden="true">→</span></button></div></form></section>' +
+    '<aside class="side-stack"><section class="panel"><h3>讓推薦更貼近你</h3><p class="small muted">每個偏好都有明確用途。先排除不想看的元素，再依照其他喜好排序作品。</p>' +
+    '<div class="steps-list"><div class="step-row"><span class="step-number">01</span><span><strong>選擇偏好</strong><small>類型、片長、結局走向都可略過；每部推薦至少符合 3 項，偏好不足 3 項時須全部符合。</small></span></div>' +
+    '<div class="step-row"><span class="step-number">02</span><span><strong>加入避雷</strong><small>明確不想看的元素會直接排除。</small></span></div>' +
+    '<div class="step-row"><span class="step-number">03</span><span><strong>回饋結果</strong><small>看過或不合喜好會調整之後的推薦。</small></span></div></div></section>' +
+    '<section class="alert-note"><strong>訪客與登入資料分開保存</strong>登入不會合併訪客偏好。訪客資料留在這台瀏覽器。</section></aside></div></main>';
+}
+
+function renderDetail(id) {
+  const title = titleById(id);
+  if (!title) return '<main class="page-content"><div class="empty-state"><h2>找不到這部作品</h2><a class="btn btn-primary" href="#/recommendations">返回推薦</a></div></main>';
+  const matching = getRecommendations([title], profile().preferences, profile().interactions, 1).items[0];
+  const reasons = matching?.reasons || [];
+  const providers = (title.availability || []).filter(item => item.status === "confirmed");
+  const interaction = profile().interactions?.[title.id] || {};
+  return '<main class="page-content"><div class="detail-topline"><a class="text-link" href="#/recommendations">← 回到推薦結果</a><button class="btn btn-secondary btn-small" data-action="report-title" data-id="' + esc(title.id) + '">回報資料錯誤</button></div>' +
+    '<div class="detail-layout"><div class="poster detail-poster"><div class="poster-art ' + esc(title.art || "tide") + '"></div><span class="poster-type">' + titleTypeName(title) + ' · ' + esc(title.releaseYear) + '</span><div class="poster-copy"><h3>' + esc(title.title) + '</h3><small>' + esc(title.originalTitle || "") + '</small></div></div>' +
+    '<section class="detail-main"><div><p class="detail-meta">' + titleTypeName(title) + ' · ' + esc(title.releaseYear) + ' · ' + esc(formatLength(title)) + '</p><h1 class="detail-title">' + esc(title.title) + '</h1>' +
+    '<div class="match-reasons spacer-top">' + reasons.map(item => '<span class="tag">' + esc(item) + '</span>').join("") + '</div></div>' +
+    '<section><h2>劇情簡介</h2><p>' + esc(title.synopsis) + '</p></section>' +
+    '<section class="info-card"><h3>這部作品為什麼符合你</h3><div class="match-reasons">' + (reasons.length ? reasons.map(item => '<span class="tag">' + esc(item) + '</span>').join("") : '<span class="small muted">目前沒有命中已設定的偏好，仍可依興趣探索。</span>') + '</div><p class="small muted spacer-top">結局標籤僅描述整體感受，不透露具體情節。</p></section>' +
+    '<section><h2>網路心得摘要</h2><p class="small muted">整理常見觀點，保留不同意見；可查看來源自行判斷。</p><div class="digest-grid">' +
+    '<article class="digest-card positive"><small>常見好評</small><p>' + esc(title.positiveSummary || "資料待整理。") + '</p></article>' +
+    '<article class="digest-card critical"><small>常見批評</small><p>' + esc(title.criticalSummary || "資料待整理。") + '</p></article></div>' +
+    '<p class="source-line spacer-top">摘要來源：' + esc(title.digestSourceName || "資料待整理") + '　·　資料確認日：' + esc(title.digestCheckedAt || "尚未確認") + '　·　示意資料</p></section></section>' +
+    '<aside class="panel detail-side"><h2>台灣合法觀看方式</h2><p class="small muted">實際供應情形可能變動，請以平台頁面為準。</p>' +
+    (providers.length ? '<div class="provider-list">' + providers.map(item => '<div class="provider-item"><span><strong>' + esc(providerName(item.providerId)) + '</strong><small>台灣供應 · ' + esc(item.sourceName || "示意資料") + '</small></span><span class="provider-type ' + (item.accessType === "rent" ? "rent" : "") + '">' + esc(accessTypeLabels[item.accessType]) + '</span></div>').join("") + '</div>' :
+      '<div class="empty-state small">目前沒有已確認的觀看管道。</div>') +
+    '<p class="source-line">最後確認：' + esc(providers[0]?.checkedAt || "尚未確認") + '（示意）</p><div class="aside-section">' +
+    '<button class="btn btn-primary btn-block" data-action="toggle-favorite" data-id="' + esc(title.id) + '">' + (interaction.favorite ? "✓ 已收藏稍後觀看" : "+ 收藏稍後觀看") + '</button>' +
+    '<button class="btn btn-secondary btn-block spacer-top" data-action="toggle-watched" data-id="' + esc(title.id) + '">' + (interaction.watched ? "已看過 ✓" : "看過了") + '</button>' +
+    '<button class="btn btn-quiet btn-block spacer-top" data-action="not-suitable" data-id="' + esc(title.id) + '">不合喜好</button></div></aside></div></main>';
+}
+
+function renderSaved() {
+  // Interactions are keyed by title id; use the key for deterministic lookup.
+  const keyed = profile().interactions || {};
+  const titles = Object.entries(keyed).filter(([, value]) => value.favorite).map(([id]) => titleById(id)).filter(Boolean);
+  return '<main class="page-content"><div class="page-heading"><p class="eyebrow">YOUR WATCHLIST</p><h1>稍後想看</h1><p class="lead">把感興趣的作品先收在這裡；看過後可以更新狀態。</p></div>' +
+    (titles.length ? '<div class="saved-list">' + titles.map(title => '<article class="panel saved-row"><div class="poster-art saved-art ' + esc(title.art || "tide") + '"></div>' +
+      '<div><p class="movie-meta">' + titleTypeName(title) + ' · ' + esc(title.releaseYear) + ' · ' + esc(formatLength(title)) + '</p><h3>' + esc(title.title) + '</h3><p>' + esc(title.synopsis) + '</p></div>' +
+      '<div class="saved-actions"><a class="btn btn-secondary btn-small" href="#/detail/' + encodeURIComponent(title.id) + '">查看作品</a>' +
+      '<button class="btn btn-quiet btn-small" data-action="toggle-watched" data-id="' + esc(title.id) + '">看過了</button>' +
+      '<button class="btn btn-quiet btn-small" data-action="toggle-favorite" data-id="' + esc(title.id) + '">移除</button></div></article>').join("") + '</div>' :
+      '<div class="empty-state"><div class="icon" aria-hidden="true">♡</div><h2>' + (getUser() ? '這個登入帳號的清單是空的' : '清單還是空的') + '</h2><p>' + (getUser()
+        ? '訪客模式的收藏會留在這台瀏覽器，不會合併到登入帳號。若你先前以訪客身分收藏，可以登出後查看。'
+        : '遇到有興趣的作品時，按「收藏」就會放在這裡。') + '</p><div class="button-row" style="justify-content:center"><a class="btn btn-primary" href="#/recommendations">探索推薦</a>' +
+        (getUser() ? '<button class="btn btn-secondary" data-action="sign-out">登出並查看訪客收藏</button>' : '') + '</div></div>') +
+    '</main>';
+}
+
+function renderTagRequest() {
+  if (!getUser()) return '<main class="page-content"><div class="panel admin-editor"><p class="eyebrow">SHARED CATEGORIES</p><h1>申請共用分類</h1><p class="lead">登入後才能追蹤申請狀態；訪客的個人標籤仍留在目前瀏覽器。</p><button class="btn btn-primary" data-action="open-login">Google 示範登入</button></div></main>';
+  const requests = catalog.listTagRequests().filter(item => item.requester === getUser().email);
+  return '<main class="page-content"><div class="page-heading"><p class="eyebrow">SHARED CATEGORIES</p><h1>申請共用分類</h1><p class="lead">提出你建立的個人標籤，讓管理者檢查後納入共用作品分類。</p></div>' +
+    '<div class="prefs-layout"><section class="panel"><form id="tag-request-form" class="form-grid">' +
+    '<div class="field"><label for="request-name">分類名稱</label><input id="request-name" name="name" maxlength="24" required></div>' +
+    '<div class="field full"><label for="request-description">用途說明</label><textarea id="request-description" name="description" maxlength="240" placeholder="說明這個分類適合描述什麼作品"></textarea></div>' +
+    '<div class="form-footer field full"><a class="btn btn-secondary" href="#/preferences">返回偏好</a><button class="btn btn-primary" type="submit">送出審核</button></div></form></section>' +
+    '<section class="panel"><h2>我的申請</h2>' + (requests.length ? requests.map(item => '<div class="manager-row"><span><strong>' + esc(item.name) + '</strong><small>' + esc(item.reviewNote || "送出日期：" + localDate(item.createdAt)) + '</small></span><span class="status-pill ' + esc(item.status) + '">' + esc(statusName(item.status)) + '</span></div>').join("") : '<p class="muted small">目前沒有申請紀錄。</p>') + '</section></div></main>';
+}
+
+function renderReport(id) {
+  const title = titleById(id);
+  return '<main class="page-content"><div class="page-heading"><p class="eyebrow">DATA REPORT</p><h1>回報資料</h1><p class="lead">協助我們更正作品、心得來源或觀看管道的資料。</p></div>' +
+    '<section class="panel admin-editor"><form id="report-form" class="form-grid"><input type="hidden" name="targetId" value="' + esc(id || "") + '">' +
+    '<div class="field full"><label>回報作品</label><input value="' + esc(title?.title || "一般資料回報") + '" readonly></div>' +
+    '<div class="field"><label for="report-type">回報類型</label><select id="report-type" name="type" required><option value="title">作品資料</option><option value="digest">心得摘要或來源</option><option value="availability">觀看管道</option></select></div>' +
+    '<div class="field full"><label for="report-description">錯誤說明</label><textarea id="report-description" name="description" minlength="5" maxlength="300" required placeholder="請描述需要核對的內容"></textarea></div>' +
+    '<div class="form-footer field full"><a class="btn btn-secondary" href="#/detail/' + encodeURIComponent(id || "") + '">取消</a><button class="btn btn-primary" type="submit">送出回報</button></div></form></section></main>';
+}
+
+const adminSections = [
+  ["admin", "總覽"], ["admin/titles", "作品資料"], ["admin/tags", "分類申請"],
+  ["admin/reports", "錯誤回報"], ["admin/managers", "管理者名單"]
+];
+
+function renderAdminFrame(content) {
+  const path = routePath();
+  const selected = path === "admin" ? "admin" : path;
+  return '<main class="page-content"><div class="page-heading"><p class="eyebrow">CONTENT MANAGEMENT</p><h1>管理後台</h1><p class="lead">維護作品資料、來源與使用者回報。此畫面使用模擬資料服務。</p></div>' +
+    '<div class="admin-layout"><nav class="admin-nav" aria-label="管理功能">' + adminSections.map(([route, label]) => '<a href="#/' + route + '" ' + (selected === route ? 'aria-current="page"' : "") + '>' + esc(label) + '</a>').join("") + '</nav>' +
+    '<section class="admin-content">' + content + '</section></div></main>';
+}
+
+function renderAdmin() {
+  if (!isAdmin()) return '<main class="page-content"><div class="empty-state"><h1>此頁面僅供管理者使用</h1><p>請以已授權的 Google 示範帳號登入。</p><button class="btn btn-primary" data-action="open-login">登入</button></div></main>';
+  const path = routePath();
+  if (path === "admin") return renderAdminFrame(renderAdminHome());
+  if (path === "admin/titles") return renderAdminFrame(renderAdminTitles());
+  if (path === "admin/editor") return renderAdminFrame(renderTitleEditor());
+  if (path === "admin/tags") return renderAdminFrame(renderAdminTags());
+  if (path === "admin/reports") return renderAdminFrame(renderAdminReports());
+  if (path === "admin/managers") return renderAdminFrame(renderAdminManagers());
+  return renderAdminFrame(renderAdminHome());
+}
+
+function renderAdminHome() {
+  const titles = catalog.listTitles();
+  const requests = catalog.listTagRequests().filter(item => item.status === "pending");
+  const reports = catalog.listReports().filter(item => item.status === "pending");
+  const recent = catalog.listAuditLog().slice(0, 5);
+  return '<div class="admin-stat-grid"><div class="stat-card"><strong>' + titles.filter(item => item.status === "published").length + '</strong><span>已上架作品</span></div>' +
+    '<div class="stat-card"><strong>' + catalog.listSharedTags().length + '</strong><span>共用分類</span></div>' +
+    '<div class="stat-card"><strong>' + requests.length + '</strong><span>待審分類申請</span></div>' +
+    '<div class="stat-card"><strong>' + reports.length + '</strong><span>待處理回報</span></div></div>' +
+    '<section class="panel"><h2>最近管理紀錄</h2>' + (recent.length ? '<div class="audit-list">' + recent.map(item => '<div class="audit-row"><span><strong>' + esc(item.action) + '</strong> · ' + esc(item.entityId) + '</span><span class="muted">' + esc(localDate(item.createdAt)) + '</span></div>').join("") + '</div>' : '<p class="muted">尚無管理紀錄。</p>') + '</section>';
+}
+
+function renderAdminTitles() {
+  const titles = catalog.listTitles();
+  return '<div class="admin-toolbar"><div><h2>作品資料</h2><p class="small muted">維護作品、摘要來源及合法觀看資訊。</p></div><a class="btn btn-primary btn-small" href="#/admin/editor" data-action="new-title">＋ 新增作品</a></div>' +
+    '<div class="table-wrap"><table class="data-table"><thead><tr><th>作品</th><th>類型／年份</th><th>狀態</th><th>觀看資料確認</th><th>操作</th></tr></thead><tbody>' +
+    titles.map(title => '<tr><td><strong>' + esc(title.title) + '</strong><br><span class="muted">' + esc(title.originalTitle || "") + '</span></td><td>' + titleTypeName(title) + ' · ' + esc(title.releaseYear) + '</td>' +
+      '<td><span class="status-pill ' + (title.status === "archived" ? "archived" : "confirmed") + '">' + (title.status === "archived" ? "已下架" : "已上架") + '</span></td><td>' + esc(title.availability?.[0]?.checkedAt || "尚未確認") + '</td>' +
+      '<td><div class="button-row"><button class="btn btn-secondary btn-small" data-action="edit-title" data-id="' + esc(title.id) + '">編輯</button><button class="btn btn-quiet btn-small" data-action="archive-title" data-id="' + esc(title.id) + '">' + (title.status === "archived" ? "重新上架" : "下架") + '</button></div></td></tr>').join("") +
+    '</tbody></table></div>';
+}
+
+function renderAvailabilityRow(item = {}, index = 0) {
+  return '<div class="provider-edit-row" data-provider-row><div class="field"><label for="provider-id-' + index + '">平台</label><select id="provider-id-' + index + '" name="providerId">' +
+    catalog.listPlatforms().map(platform => '<option value="' + esc(platform.id) + '" ' + (item.providerId === platform.id ? "selected" : "") + '>' + esc(platform.name) + '</option>').join("") + '</select></div>' +
+    '<div class="field"><label for="access-type-' + index + '">供應方式</label><select id="access-type-' + index + '" name="accessType">' +
+    Object.entries(accessTypeLabels).map(([key, label]) => '<option value="' + key + '" ' + ((item.accessType || "subscription") === key ? "selected" : "") + '>' + label + '</option>').join("") + '</select></div>' +
+    '<div class="field"><label for="provider-url-' + index + '">平台連結</label><input id="provider-url-' + index + '" name="providerUrl" type="url" value="' + esc(item.url || "") + '"></div>' +
+    '<div class="field"><label for="provider-source-' + index + '">供應資料來源</label><input id="provider-source-' + index + '" name="providerSource" value="' + esc(item.sourceName || "管理者人工確認") + '"></div>' +
+    '<div class="field"><label for="provider-date-' + index + '">最後確認日期</label><input id="provider-date-' + index + '" name="providerCheckedAt" type="date" value="' + esc(item.checkedAt || "") + '"></div>' +
+    '<div class="provider-remove"><button class="btn btn-quiet btn-small" type="button" data-action="remove-provider-row" aria-label="移除平台資料">移除這個平台</button></div></div>';
+}
+
+function renderTitleEditor() {
+  const title = state.editingTitleId ? titleById(state.editingTitleId) : null;
+  const selectedTags = title?.sharedTagIds || [];
+  const availabilityRows = title?.availability?.length ? title.availability : [{}];
+  return '<div class="panel admin-editor"><div class="admin-toolbar"><div><h2>' + (title ? "編輯作品" : "新增作品") + '</h2><p class="small muted">公開資料須有來源與最後確認日期。</p></div><a class="btn btn-quiet btn-small" href="#/admin/titles">返回</a></div>' +
+    '<form id="title-form" class="form-grid"><input type="hidden" name="id" value="' + esc(title?.id || "") + '">' +
+    '<h3 class="form-section-title">作品基本資料</h3>' +
+    '<div class="field"><label for="title-name">作品名稱 *</label><input id="title-name" name="title" required value="' + esc(title?.title || "") + '"></div>' +
+    '<div class="field"><label for="title-original">原文名稱</label><input id="title-original" name="originalTitle" value="' + esc(title?.originalTitle || "") + '"></div>' +
+    '<div class="field"><label for="title-type">作品類型 *</label><select id="title-type" name="titleType"><option value="movie" ' + (!title || title.titleType === "movie" ? "selected" : "") + '>電影</option><option value="series" ' + (title?.titleType === "series" ? "selected" : "") + '>影集</option></select></div>' +
+    '<div class="field"><label for="title-year">年份</label><input id="title-year" name="releaseYear" type="number" min="1900" max="2100" value="' + esc(title?.releaseYear || new Date().getFullYear()) + '"></div>' +
+    '<div class="field"><label for="title-runtime">電影片長（分鐘）</label><input id="title-runtime" name="runtimeMinutes" type="number" min="1" value="' + esc(title?.runtimeMinutes || "") + '"></div>' +
+    '<div class="field"><label for="title-episodes">影集集數</label><input id="title-episodes" name="episodeCount" type="number" min="1" value="' + esc(title?.episodeCount || "") + '"></div>' +
+    '<div class="field"><label for="title-episode-runtime">影集單集片長（分鐘）</label><input id="title-episode-runtime" name="episodeRuntimeMinutes" type="number" min="1" value="' + esc(title?.episodeRuntimeMinutes || "") + '"></div>' +
+    '<div class="field full"><label>共用分類</label><div class="chip-list">' + catalog.listSharedTags().filter(item => item.status !== "archived").map(item => chip(item.name, "sharedTagIds", item.id, selectedTags.includes(item.id))).join("") + '</div></div>' +
+    '<div class="field full"><label for="title-synopsis">劇情簡介 *</label><textarea id="title-synopsis" name="synopsis" required>' + esc(title?.synopsis || "") + '</textarea></div>' +
+    '<div class="field"><label for="title-endings">無劇透結局標籤（逗號分隔）</label><input id="title-endings" name="endingTags" value="' + esc((title?.endingTags || []).join(", ")) + '"></div>' +
+    '<div class="field"><label for="title-hard-tags">避雷元素 ID（逗號分隔）</label><input id="title-hard-tags" name="hardTags" value="' + esc((title?.hardTags || []).join(", ")) + '"></div>' +
+    '<h3 class="form-section-title">心得摘要與來源</h3>' +
+    '<div class="field full"><label for="title-positive">常見好評摘要</label><textarea id="title-positive" name="positiveSummary">' + esc(title?.positiveSummary || "") + '</textarea></div>' +
+    '<div class="field full"><label for="title-critical">常見批評摘要</label><textarea id="title-critical" name="criticalSummary">' + esc(title?.criticalSummary || "") + '</textarea></div>' +
+    '<div class="field"><label for="digest-source">心得來源名稱</label><input id="digest-source" name="digestSourceName" value="' + esc(title?.digestSourceName || "") + '"></div>' +
+    '<div class="field"><label for="digest-url">心得來源網址</label><input id="digest-url" name="digestSourceUrl" type="url" value="' + esc(title?.digestSourceUrl || "") + '"></div>' +
+    '<div class="field"><label for="digest-date">心得確認日期</label><input id="digest-date" name="digestCheckedAt" type="date" value="' + esc(title?.digestCheckedAt || "") + '"></div>' +
+    '<h3 class="form-section-title">台灣觀看管道</h3>' +
+    '<div class="field full"><div id="provider-rows">' + availabilityRows.map((item, index) => renderAvailabilityRow(item, index)).join("") + '</div>' +
+    '<button class="btn btn-secondary btn-small spacer-top" type="button" data-action="add-provider-row">＋ 新增觀看平台</button></div>' +
+    '<div class="field"><label for="title-status">作品狀態</label><select id="title-status" name="status"><option value="published" ' + (!title || title.status === "published" ? "selected" : "") + '>上架</option><option value="archived" ' + (title?.status === "archived" ? "selected" : "") + '>下架</option></select></div>' +
+    '<div class="form-footer field full"><a class="btn btn-secondary" href="#/admin/titles">取消</a><button class="btn btn-primary" type="submit">儲存作品</button></div></form></div>';
+}
+
+function renderAdminTags() {
+  const requests = catalog.listTagRequests();
+  const tags = catalog.listSharedTags();
+  const editing = state.editingTagId ? tags.find(item => item.id === state.editingTagId) : null;
+  const editor = '<section class="panel spacer-top"><div class="admin-toolbar"><div><h2>' + (editing ? "編輯共用分類" : "新增共用分類") + '</h2><p class="small muted">共用分類可指派至作品，使用者可將個人標籤申請為共用分類。</p></div></div>' +
+    '<form id="shared-tag-form" class="form-grid"><input type="hidden" name="id" value="' + esc(editing?.id || "") + '">' +
+    '<div class="field"><label for="shared-tag-name">分類名稱</label><input id="shared-tag-name" name="name" required maxlength="24" value="' + esc(editing?.name || "") + '"></div>' +
+    '<div class="field"><label for="shared-tag-synonyms">同義詞（逗號分隔）</label><input id="shared-tag-synonyms" name="synonyms" value="' + esc((editing?.synonyms || []).join(", ")) + '"></div>' +
+    '<div class="field full"><label for="shared-tag-description">分類說明</label><textarea id="shared-tag-description" name="description">' + esc(editing?.description || "") + '</textarea></div>' +
+    '<div class="form-footer field full"><button class="btn btn-primary" type="submit">' + (editing ? "儲存分類" : "新增分類") + '</button>' +
+    (editing ? '<button class="btn btn-secondary" type="button" data-action="cancel-tag-edit">取消編輯</button>' : "") + '</div></form></section>';
+  const sharedList = '<section class="panel"><h2>共用作品分類</h2><div class="table-wrap"><table class="data-table"><thead><tr><th>分類</th><th>同義詞</th><th>狀態</th><th>操作</th></tr></thead><tbody>' +
+    tags.map(item => '<tr><td><strong>' + esc(item.name) + '</strong><br><span class="muted">' + esc(item.description || "") + '</span></td><td>' + esc((item.synonyms || []).join("、") || "—") + '</td>' +
+      '<td><span class="status-pill ' + (item.status === "archived" ? "archived" : "confirmed") + '">' + (item.status === "archived" ? "已停用" : "使用中") + '</span></td><td><div class="button-row">' +
+      '<button class="btn btn-secondary btn-small" data-action="edit-shared-tag" data-id="' + esc(item.id) + '">編輯</button>' +
+      '<button class="btn btn-quiet btn-small" data-action="toggle-shared-tag" data-id="' + esc(item.id) + '">' + (item.status === "archived" ? "啟用" : "停用") + '</button></div></td></tr>').join("") +
+    '</tbody></table></div></section>';
+  const requestList = '<section class="panel spacer-top"><h2>使用者分類申請</h2>' +
+    (requests.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>分類</th><th>申請者</th><th>說明</th><th>狀態</th><th>操作</th></tr></thead><tbody>' +
+      requests.map(item => '<tr><td><strong>' + esc(item.name) + '</strong></td><td>' + esc(item.requester) + '</td><td>' + esc(item.description || "—") + '</td><td><span class="status-pill ' + esc(item.status) + '">' + esc(statusName(item.status)) + '</span></td><td>' +
+        (item.status === "pending" ? '<div class="button-row"><button class="btn btn-primary btn-small" data-action="approve-tag" data-id="' + esc(item.id) + '">核准</button><button class="btn btn-danger btn-small" data-action="reject-tag" data-id="' + esc(item.id) + '">退回</button></div>' : "—") + '</td></tr>').join("") +
+      '</tbody></table></div>' : '<div class="empty-state"><h3>目前沒有分類申請</h3><p>使用者送出申請後會列在這裡。</p></div>') + '</section>';
+  return '<div class="admin-toolbar"><div><h2>分類管理</h2><p class="small muted">管理共用詞彙、同義詞與使用者申請。</p></div></div>' + editor + sharedList + requestList;
+}
+
+function renderAdminReports() {
+  const reports = catalog.listReports();
+  return '<div class="admin-toolbar"><div><h2>資料錯誤回報</h2><p class="small muted">核對來源後更新資料並結案。</p></div></div>' +
+    (reports.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>目標</th><th>類型／描述</th><th>回報者</th><th>狀態</th><th>操作</th></tr></thead><tbody>' +
+      reports.map(item => '<tr><td>' + esc(titleById(item.targetId)?.title || item.targetId || "一般回報") + '</td><td>' + esc(item.type) + '<br>' + esc(item.description) + '</td><td>' + esc(item.reporter) + '</td><td><span class="status-pill ' + esc(item.status) + '">' + esc(statusName(item.status)) + '</span></td><td>' +
+        (item.status !== "resolved" ? '<button class="btn btn-secondary btn-small" data-action="resolve-report" data-id="' + esc(item.id) + '">標記已處理</button>' : "—") + '</td></tr>').join("") +
+      '</tbody></table></div>' : '<div class="empty-state"><h3>目前沒有資料回報</h3><p>使用者提交的回報會出現在這裡。</p></div>');
+}
+
+function renderAdminManagers() {
+  if (!isOwner()) return '<div class="panel"><h2>管理者名單</h2><p class="muted">只有系統擁有者可以新增或移除管理者。</p></div>';
+  const admins = catalog.listAdmins();
+  return '<section class="panel"><h2>管理者名單</h2><p class="small muted">新增的 Google 帳號登入後即可看到管理介面；其他管理者不能變更這份名單。</p>' +
+    '<form id="manager-form" class="inline-form"><label class="sr-only" for="manager-email">管理者 Google 電子郵件</label><input id="manager-email" name="email" type="email" required placeholder="name@example.com"><button class="btn btn-primary btn-small" type="submit">新增管理者</button></form>' +
+    '<div class="spacer-top">' + admins.map(email => '<div class="manager-row"><span><strong>' + esc(email) + '</strong><small>' + (auth.isOwner(email) ? "系統擁有者" : "管理者") + '</small></span>' +
+      (auth.isOwner(email) ? '<span class="status-pill approved">不可移除</span>' : '<button class="btn btn-danger btn-small" data-action="remove-admin" data-email="' + esc(email) + '">移除</button>') + '</div>').join("") + '</div></section>';
+}
+
+function renderRoute() {
+  const path = routePath();
+  if (path === "welcome") return renderWelcome();
+  if (path === "preferences") return renderPreferences();
+  if (path === "recommendations") return renderRecommendations();
+  if (path === "saved") return renderSaved();
+  if (path.startsWith("detail/")) return renderDetail(path.slice(7));
+  if (path === "category-request") return renderTagRequest();
+  if (path.startsWith("report/")) return renderReport(path.slice(7));
+  if (path === "report") return renderReport("");
+  if (path === "admin" || path.startsWith("admin/")) return renderAdmin();
+  return renderWelcome();
+}
+
+function renderLoginModal() {
+  if (state.modal !== "login") return "";
+  return '<div class="modal-backdrop" data-action="backdrop-close"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="login-title">' +
+    '<div class="modal-head"><div><p class="eyebrow">ACCOUNT SYNC</p><h2 id="login-title">登入以同步</h2><p class="small muted">此階段使用模擬登入；不會連到 Google 或 Firebase。</p></div><button class="icon-button" data-action="close-modal" aria-label="關閉">×</button></div>' +
+    '<form id="login-form"><div class="field"><label for="login-email">Google 帳號電子郵件</label><input id="login-email" name="email" type="email" required placeholder="you@example.com" autocomplete="email"></div>' +
+    '<p class="small muted spacer-top">管理員測試帳號：' + esc(ownerEmail) + '。其他電子郵件會以一般登入者模擬。</p>' +
+    '<div class="modal-actions"><button class="btn btn-secondary" type="button" data-action="close-modal">取消</button><button class="btn btn-primary" type="submit">開始模擬登入</button></div></form></section></div>';
+}
+
+function render() {
+  app.innerHTML = '<div class="app-shell">' + renderHeader() + renderDemoBanner() + renderRoute() + renderFooter() + '</div>' + renderLoginModal();
+}
+
+function toggleInteraction(titleId, key) {
+  const p = profile();
+  p.interactions ||= {};
+  const item = p.interactions[titleId] || {};
+  item[key] = !item[key];
+  item.titleId = titleId;
+  if (!item.favorite && !item.watched && !item.notSuitable && !item.suitabilityRating) delete p.interactions[titleId];
+  else p.interactions[titleId] = item;
+  saveProfile(p);
+}
+
+function readFormData(form) {
+  return new FormData(form);
+}
+
+function showLogin() {
+  state.modal = "login";
+  render();
+  document.querySelector("#login-email")?.focus();
+}
+
+function applyHashRouting() {
+  if (routePath() === "admin/managers" && !isOwner()) {
+    // The screen still explains the restriction; this is UI behavior only. Firebase Rules will enforce it later.
+  }
+  render();
+}
+
+app.addEventListener("click", event => {
+  const target = event.target.closest("[data-action]");
+  if (!target) return;
+  const action = target.dataset.action;
+  const id = target.dataset.id;
+  if (action === "start-exploring") return go("preferences");
+  if (action === "open-login") return showLogin();
+  if (action === "close-modal") { state.modal = null; return render(); }
+  if (action === "backdrop-close" && event.target === target) { state.modal = null; return render(); }
+  if (action === "sign-out") {
+    auth.signOut();
+    notify("已登出。訪客資料仍留在這台瀏覽器。");
+    return render();
+  }
+  if (action === "toggle-favorite" || action === "toggle-watched") {
+    toggleInteraction(id, action === "toggle-favorite" ? "favorite" : "watched");
+    notify(action === "toggle-favorite" ? "已更新收藏清單。" : "已更新看過狀態。");
+    return render();
+  }
+  if (action === "not-suitable") {
+    toggleInteraction(id, "notSuitable");
+    notify("已更新不合喜好回饋，推薦會避開這部作品。");
+    return render();
+  }
+  if (action === "remove-private-tag") {
+    catalog.removePrivateTag(identity(), id);
+    notify("已移除個人標籤。");
+    return render();
+  }
+  if (action === "add-private-tag") {
+    try {
+      catalog.addPrivateTag(identity(), document.querySelector("#new-private-tag")?.value);
+      notify("已新增個人標籤。");
+      render();
+    } catch (error) { notify(error.message, true); }
+    return;
+  }
+  if (action === "report-title") return go("report/" + encodeURIComponent(id));
+  if (action === "new-title") { state.editingTitleId = null; return go("admin/editor"); }
+  if (action === "edit-title") { state.editingTitleId = id; return go("admin/editor"); }
+  if (action === "edit-shared-tag") { state.editingTagId = id; return render(); }
+  if (action === "cancel-tag-edit") { state.editingTagId = null; return render(); }
+  if (action === "add-provider-row") {
+    const container = document.querySelector("#provider-rows");
+    if (!container) return;
+    container.insertAdjacentHTML("beforeend", renderAvailabilityRow({}, Date.now()));
+    return;
+  }
+  if (action === "remove-provider-row") {
+    const container = document.querySelector("#provider-rows");
+    const rows = container?.querySelectorAll("[data-provider-row]") || [];
+    if (rows.length <= 1) return notify("作品至少保留一列觀看管道。", true);
+    target.closest("[data-provider-row]")?.remove();
+    return;
+  }
+  if (action === "toggle-shared-tag") {
+    try { catalog.archiveSharedTag(id); notify("共用分類狀態已更新。"); render(); }
+    catch (error) { notify(error.message, true); }
+    return;
+  }
+  if (action === "archive-title") {
+    try { catalog.archiveTitle(id); notify("作品狀態已更新。"); render(); } catch (error) { notify(error.message, true); }
+    return;
+  }
+  if (action === "approve-tag" || action === "reject-tag") {
+    try {
+      catalog.reviewTagRequest(id, action === "approve-tag" ? "approved" : "rejected");
+      notify(action === "approve-tag" ? "分類已核准並加入共用分類。" : "申請已退回。");
+      render();
+    } catch (error) { notify(error.message, true); }
+    return;
+  }
+  if (action === "resolve-report") {
+    try { catalog.updateReport(id, "resolved"); notify("回報已標記為處理完成。"); render(); }
+    catch (error) { notify(error.message, true); }
+    return;
+  }
+  if (action === "remove-admin") {
+    if (!window.confirm("確定移除 " + target.dataset.email + " 的管理者權限？")) return;
+    try { catalog.removeAdmin(target.dataset.email); notify("管理者已移除。"); render(); }
+    catch (error) { notify(error.message, true); }
+    return;
+  }
+});
+
+app.addEventListener("change", event => {
+  const target = event.target;
+  if (target.dataset.action === "include-watched") {
+    const p = profile(); p.preferences.includeWatched = target.checked; saveProfile(p); render();
+  }
+  if (target.dataset.action === "only-platforms") {
+    const p = profile(); p.preferences.onlySelectedPlatforms = target.checked; saveProfile(p); render();
+  }
+  if (target.name === "result-platform") {
+    const p = profile();
+    const selected = new Set(p.preferences.selectedPlatforms || []);
+    if (target.checked) selected.add(target.value); else selected.delete(target.value);
+    p.preferences.selectedPlatforms = [...selected];
+    saveProfile(p); render();
+  }
+});
+
+app.addEventListener("submit", event => {
+  const form = event.target;
+  event.preventDefault();
+  const formId = form.getAttribute("id");
+  const data = readFormData(form);
+  try {
+    if (formId === "login-form") {
+      auth.signIn(data.get("email"));
+      state.modal = null;
+      notify("已切換到模擬登入帳號；訪客資料沒有合併。");
+      render();
+      return;
+    }
+    if (formId === "prefs-form") {
+      const p = profile();
+      p.preferences = {
+        ...p.preferences,
+        genres: data.getAll("genres"),
+        filmRuntime: data.get("filmRuntime") || "any",
+        seriesRuntime: data.get("seriesRuntime") || "any",
+        endings: data.getAll("endings"),
+        actorAppeal: data.get("actorAppeal") === "on",
+        hardExclusions: data.getAll("hardExclusions"),
+        selectedPlatforms: data.getAll("selectedPlatforms"),
+        onlySelectedPlatforms: data.get("onlySelectedPlatforms") === "on"
+      };
+      saveProfile(p);
+      notify("偏好已儲存，推薦已更新。");
+      return go("recommendations");
+    }
+    if (formId === "tag-request-form") {
+      catalog.submitTagRequest(getUser()?.email, data.get("name"), data.get("description"));
+      notify("分類申請已送出。");
+      return render();
+    }
+    if (formId === "report-form") {
+      const description = String(data.get("description") || "").trim();
+      if (description.length < 5) throw new Error("請至少輸入 5 個字說明問題。");
+      catalog.submitReport({ targetId: data.get("targetId"), type: data.get("type"), description });
+      notify("感謝回報，資料管理者會核對內容。");
+      return go("recommendations");
+    }
+    if (formId === "manager-form") {
+      catalog.addAdmin(data.get("email"));
+      notify("管理者已加入名單。");
+      return render();
+    }
+    if (formId === "shared-tag-form") {
+      catalog.saveSharedTag({
+        id: data.get("id") || undefined,
+        name: data.get("name"),
+        synonyms: String(data.get("synonyms") || "").split(",").map(value => value.trim()).filter(Boolean),
+        description: data.get("description"),
+        status: "active"
+      });
+      state.editingTagId = null;
+      notify("共用分類已儲存。");
+      return render();
+    }
+    if (formId === "title-form") {
+      const current = data.get("id") ? titleById(data.get("id")) : null;
+      const providerIds = data.getAll("providerId");
+      const accessTypes = data.getAll("accessType");
+      const providerUrls = data.getAll("providerUrl");
+      const providerSources = data.getAll("providerSource");
+      const providerDates = data.getAll("providerCheckedAt");
+      const availability = providerIds.map((providerId, index) => ({
+        providerId,
+        accessType: accessTypes[index] || "subscription",
+        url: providerUrls[index] || "",
+        sourceName: providerSources[index] || "管理者人工確認",
+        sourceUrl: providerUrls[index] || "",
+        checkedAt: providerDates[index] || "",
+        status: providerDates[index] ? "confirmed" : "pending",
+        region: "TW"
+      })).filter(item => item.providerId || item.url);
+      catalog.saveTitle({
+        ...(current || {}),
+        id: data.get("id") || undefined,
+        title: data.get("title"),
+        originalTitle: data.get("originalTitle"),
+        titleType: data.get("titleType"),
+        releaseYear: Number(data.get("releaseYear")) || null,
+        runtimeMinutes: Number(data.get("runtimeMinutes")) || null,
+        episodeCount: Number(data.get("episodeCount")) || null,
+        episodeRuntimeMinutes: Number(data.get("episodeRuntimeMinutes")) || null,
+        sharedTagIds: data.getAll("sharedTagIds"),
+        synopsis: data.get("synopsis"),
+        endingTags: String(data.get("endingTags") || "").split(",").map(value => value.trim()).filter(Boolean),
+        hardTags: String(data.get("hardTags") || "").split(",").map(value => value.trim()).filter(Boolean),
+        positiveSummary: data.get("positiveSummary"),
+        criticalSummary: data.get("criticalSummary"),
+        digestSourceName: data.get("digestSourceName"),
+        digestSourceUrl: data.get("digestSourceUrl"),
+        digestCheckedAt: data.get("digestCheckedAt"),
+        availability,
+        status: data.get("status"),
+        art: current?.art || "tide"
+      });
+      state.editingTitleId = null;
+      notify("作品資料已儲存。");
+      return go("admin/titles");
+    }
+  } catch (error) {
+    notify(error.message || "操作失敗，請再試一次。", true);
+  }
+});
+
+window.addEventListener("hashchange", applyHashRouting);
+window.addEventListener("keydown", event => {
+  if (event.key === "Escape" && state.modal) { state.modal = null; render(); }
+});
+render();
