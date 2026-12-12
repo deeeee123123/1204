@@ -1,6 +1,6 @@
 # 幕選
 
-本專案以 HTML、CSS 與原生 JavaScript ES Modules 實作。Google 登入與 Firestore 使用 Firebase Web SDK；訪客偏好仍留在目前瀏覽器，登入帳號資料依 Firebase UID 分開保存，不會匯入訪客內容。作品目錄與平台資訊目前仍以示範資料起始，沒有連接外部 AI 或作品資料 API。
+本專案以 HTML、CSS 與原生 JavaScript ES Modules 實作。Google 登入與 Firestore 使用 Firebase Web SDK；訪客偏好仍留在目前瀏覽器，登入帳號資料依 Firebase UID 分開保存，不會匯入訪客內容。作品目錄目前有 78 部固定的模擬作品，包含「LGBTQ+」共用分類；沒有連接外部 AI 或作品資料 API。
 
 ## 本機啟動
 

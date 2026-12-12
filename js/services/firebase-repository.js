@@ -8,7 +8,7 @@ import {
   where,
   writeBatch
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-import { defaultPreferences } from "../data/mock-data.js";
+import { defaultPreferences, mergeSeedCatalog } from "../data/mock-data.js";
 
 const clone = value => JSON.parse(JSON.stringify(value));
 const defaultProfile = () => ({ preferences: clone(defaultPreferences), interactions: {}, privateTags: [] });
@@ -36,6 +36,7 @@ export class FirebaseRepository {
     this.activeUid = null;
     this.activeEmail = null;
     this.catalogExists = false;
+    this.catalogNeedsSeedSync = false;
     this.connectionError = null;
     this.authStateLoaded = false;
   }
@@ -44,7 +45,13 @@ export class FirebaseRepository {
     try {
       const snapshot = await getDoc(doc(this.firestore, "catalog", "current"));
       this.catalogExists = snapshot.exists();
-      if (this.catalogExists) this.catalog = snapshot.data();
+      if (this.catalogExists) {
+        const storedCatalog = snapshot.data();
+        this.catalog = mergeSeedCatalog(storedCatalog);
+        this.catalogNeedsSeedSync = this.catalog.titles.length !== (storedCatalog.titles || []).length
+          || this.catalog.sharedTags.length !== (storedCatalog.sharedTags || []).length
+          || this.catalog.platforms.length !== (storedCatalog.platforms || []).length;
+      }
     } catch (error) {
       this.connectionError = error;
     }
@@ -110,6 +117,9 @@ export class FirebaseRepository {
       if (!this.catalogExists) {
         await setDoc(doc(this.firestore, "catalog", "current"), clean(this.catalog));
         this.catalogExists = true;
+      } else if (this.catalogNeedsSeedSync) {
+        await setDoc(doc(this.firestore, "catalog", "current"), clean(this.catalog));
+        this.catalogNeedsSeedSync = false;
       }
       if (this.role === "owner") {
         const [invites, adminAccounts] = await Promise.all([

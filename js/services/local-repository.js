@@ -1,4 +1,4 @@
-import { defaultPreferences, ownerEmail, platforms, seedTitles, sharedTags } from "../data/mock-data.js";
+import { defaultPreferences, mergeSeedCatalog, ownerEmail, platforms, seedTitles, sharedTags } from "../data/mock-data.js";
 
 const STORAGE_KEY = "muse-picks-demo-v1";
 
@@ -28,7 +28,11 @@ export class LocalRepository {
     if (this.storage) {
       try {
         const saved = this.storage.getItem(this.key);
-        if (saved) return { ...initialState(), ...JSON.parse(saved) };
+        if (saved) {
+          const state = { ...initialState(), ...JSON.parse(saved) };
+          state.catalog = mergeSeedCatalog(state.catalog);
+          return state;
+        }
       } catch {
         // A damaged demo cache is replaced with its local seed on the next write.
       }
