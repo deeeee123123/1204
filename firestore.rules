@@ -1,0 +1,109 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // Replace this value in Firebase Console with the system owner's Google
+    // email before publishing. It is intentionally kept out of the web bundle.
+    function ownerEmailMatches() {
+      return signedIn()
+        && request.auth.token.email == 'REPLACE_WITH_OWNER_EMAIL';
+    }
+
+    function ownerRecordExists() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'owner';
+    }
+
+    function isOwner() {
+      return ownerEmailMatches() || ownerRecordExists();
+    }
+
+    function emailMatchesAuth(email) {
+      return signedIn() && email == request.auth.token.email;
+    }
+
+    function invitedByEmail(email) {
+      return emailMatchesAuth(email)
+        && exists(/databases/$(database)/documents/adminInvites/$(email));
+    }
+
+    function isAdmin() {
+      return isOwner() || (
+        signedIn()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin'
+        && invitedByEmail(request.auth.token.email)
+      );
+    }
+
+    match /catalog/{catalogId} {
+      allow read: if catalogId == 'current';
+      allow create, update, delete: if catalogId == 'current' && isAdmin();
+    }
+
+    match /users/{uid} {
+      allow read, create, update: if signedIn() && request.auth.uid == uid;
+      allow delete: if false;
+    }
+
+    match /admins/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isOwner());
+      allow list: if isOwner();
+      allow create: if signedIn() && request.auth.uid == uid && (
+        (ownerEmailMatches()
+          && request.resource.data.uid == uid
+          && request.resource.data.email == request.auth.token.email
+          && request.resource.data.role == 'owner')
+        || (invitedByEmail(request.auth.token.email)
+          && request.resource.data.uid == uid
+          && request.resource.data.email == request.auth.token.email
+          && request.resource.data.role == 'admin')
+      );
+      allow update, delete: if isOwner();
+    }
+
+    match /adminInvites/{email} {
+      allow get: if isOwner() || emailMatchesAuth(email);
+      allow list: if isOwner();
+      allow create, update, delete: if isOwner();
+    }
+
+    match /tagRequests/{requestId} {
+      allow create: if signedIn()
+        && request.resource.data.id == requestId
+        && request.resource.data.requester == request.auth.token.email
+        && request.resource.data.status == 'pending'
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 24;
+      allow get, list: if isAdmin()
+        || (signedIn() && resource.data.requester == request.auth.token.email);
+      allow update: if isAdmin() && request.resource.data.id == requestId;
+      allow delete: if false;
+    }
+
+    match /reports/{reportId} {
+      allow create: if request.resource.data.id == reportId
+        && request.resource.data.status == 'pending'
+        && request.resource.data.description is string
+        && request.resource.data.description.size() >= 5
+        && request.resource.data.description.size() <= 3000
+        && ((signedIn() && request.resource.data.reporter == request.auth.token.email)
+          || (!signedIn() && request.resource.data.reporter == '訪客'));
+      allow get, list, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /auditLog/{entryId} {
+      allow create: if isAdmin()
+        && request.resource.data.id == entryId
+        && request.resource.data.actor == request.auth.token.email;
+      allow get, list: if isAdmin();
+      allow update, delete: if false;
+    }
+  }
+}

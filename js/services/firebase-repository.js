@@ -1,0 +1,239 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  setDoc,
+  where,
+  writeBatch
+} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { defaultPreferences } from "../data/mock-data.js";
+
+const clone = value => JSON.parse(JSON.stringify(value));
+const defaultProfile = () => ({ preferences: clone(defaultPreferences), interactions: {}, privateTags: [] });
+const clean = value => {
+  if (Array.isArray(value)) return value.map(clean);
+  if (value && typeof value === "object" && !(value instanceof Date)) {
+    return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined).map(([key, item]) => [key, clean(item)]));
+  }
+  return value;
+};
+const rows = snapshot => snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+
+export class FirebaseRepository {
+  constructor(firestore, guestRepository) {
+    this.firestore = firestore;
+    this.guestRepository = guestRepository;
+    this.catalog = guestRepository.getCatalog();
+    this.profiles = new Map();
+    this.tagRequests = [];
+    this.reports = [];
+    this.auditLog = [];
+    this.adminEmails = [];
+    this.adminInvites = [];
+    this.role = null;
+    this.activeUid = null;
+    this.activeEmail = null;
+    this.catalogExists = false;
+    this.connectionError = null;
+    this.authStateLoaded = false;
+  }
+
+  async initialize() {
+    try {
+      const snapshot = await getDoc(doc(this.firestore, "catalog", "current"));
+      this.catalogExists = snapshot.exists();
+      if (this.catalogExists) this.catalog = snapshot.data();
+    } catch (error) {
+      this.connectionError = error;
+    }
+  }
+
+  async attachUser(user) {
+    this.authStateLoaded = false;
+    this.activeUid = user?.uid || null;
+    this.activeEmail = user?.email?.trim().toLowerCase() || null;
+    this.role = null;
+    this.adminEmails = [];
+    this.adminInvites = [];
+    this.tagRequests = [];
+    this.reports = [];
+    this.auditLog = [];
+    if (!user) {
+      this.authStateLoaded = true;
+      return;
+    }
+
+    const profileRef = doc(this.firestore, "users", user.uid);
+    const profileSnapshot = await getDoc(profileRef);
+    if (profileSnapshot.exists()) this.profiles.set(user.uid, profileSnapshot.data());
+    else {
+      const profile = defaultProfile();
+      await setDoc(profileRef, clean(profile));
+      this.profiles.set(user.uid, profile);
+    }
+
+    const adminRef = doc(this.firestore, "admins", user.uid);
+    let adminSnapshot = await getDoc(adminRef);
+    if (!adminSnapshot.exists()) {
+      try {
+        await setDoc(adminRef, {
+          uid: user.uid,
+          email: this.activeEmail,
+          role: "owner",
+          createdAt: new Date().toISOString()
+        });
+      } catch (error) {
+        if (error?.code !== "permission-denied") throw error;
+        const inviteSnapshot = await getDoc(doc(this.firestore, "adminInvites", this.activeEmail));
+        if (inviteSnapshot.exists()) {
+          await setDoc(adminRef, {
+            uid: user.uid,
+            email: this.activeEmail,
+            role: "admin",
+            createdAt: new Date().toISOString()
+          });
+        }
+      }
+      adminSnapshot = await getDoc(adminRef);
+    }
+
+    const adminData = adminSnapshot.exists() ? adminSnapshot.data() : null;
+    if (adminData?.role === "owner") this.role = "owner";
+    else if (adminData?.role === "admin") {
+      const invite = await getDoc(doc(this.firestore, "adminInvites", this.activeEmail));
+      if (invite.exists()) this.role = "admin";
+    }
+
+    if (this.role) {
+      if (!this.catalogExists) {
+        await setDoc(doc(this.firestore, "catalog", "current"), clean(this.catalog));
+        this.catalogExists = true;
+      }
+      if (this.role === "owner") {
+        const [invites, adminAccounts] = await Promise.all([
+          getDocs(collection(this.firestore, "adminInvites")),
+          getDocs(collection(this.firestore, "admins"))
+        ]);
+        this.adminInvites = rows(invites);
+        this.adminEmails = [...new Set([this.activeEmail, ...this.adminInvites.map(item => item.email).filter(Boolean)])];
+        this.adminAccounts = rows(adminAccounts);
+      }
+      const [requests, reports, audit] = await Promise.all([
+        getDocs(collection(this.firestore, "tagRequests")),
+        getDocs(collection(this.firestore, "reports")),
+        getDocs(collection(this.firestore, "auditLog"))
+      ]);
+      this.tagRequests = rows(requests);
+      this.reports = rows(reports);
+      this.auditLog = rows(audit).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 100);
+    } else {
+      const ownRequests = await getDocs(query(collection(this.firestore, "tagRequests"), where("requester", "==", this.activeEmail)));
+      this.tagRequests = rows(ownRequests);
+    }
+    this.connectionError = null;
+    this.authStateLoaded = true;
+  }
+
+  getCatalog() { return clone(this.catalog); }
+  async saveCatalog(catalog) {
+    await setDoc(doc(this.firestore, "catalog", "current"), clean(catalog));
+    this.catalog = clone(catalog);
+    this.catalogExists = true;
+    return this.catalog;
+  }
+
+  getProfile(identity = "guest") {
+    if (identity === "guest") return this.guestRepository.getProfile("guest");
+    const uid = identity.replace(/^user:/, "");
+    return clone(this.profiles.get(uid) || defaultProfile());
+  }
+  async saveProfile(identity, profile) {
+    if (identity === "guest") return this.guestRepository.saveProfile("guest", profile);
+    const uid = identity.replace(/^user:/, "");
+    await setDoc(doc(this.firestore, "users", uid), clean(profile));
+    this.profiles.set(uid, clone(profile));
+  }
+
+  getSessionEmail() { return this.activeEmail; }
+  setSessionEmail() { throw new Error("Firebase 登入狀態由 Google Authentication 管理。"); }
+  getAdminEmails() { return [...this.adminEmails]; }
+  async setAdminEmails(emails) {
+    const ownerEmail = this.activeEmail;
+    const next = [...new Set(emails.map(value => value.trim().toLowerCase()))].filter(value => value !== ownerEmail);
+    const previous = this.adminInvites.map(item => item.email).filter(Boolean);
+    const batch = writeBatch(this.firestore);
+    const removedAccounts = await Promise.all(previous
+      .filter(email => !next.includes(email))
+      .map(email => getDocs(query(collection(this.firestore, "admins"), where("email", "==", email)))));
+    for (const email of next) {
+      if (!previous.includes(email)) batch.set(doc(this.firestore, "adminInvites", email), {
+        email, invitedBy: this.activeUid, createdAt: new Date().toISOString()
+      });
+    }
+    for (const email of previous) {
+      if (next.includes(email)) continue;
+      batch.delete(doc(this.firestore, "adminInvites", email));
+    }
+    for (const snapshot of removedAccounts) for (const account of snapshot.docs) batch.delete(account.ref);
+    await batch.commit();
+    this.adminInvites = next.map(email => ({ email }));
+    this.adminEmails = [...new Set([ownerEmail, ...next])];
+    this.adminAccounts = (this.adminAccounts || []).filter(item => next.includes(item.email) || item.role === "owner");
+  }
+
+  getTagRequests() { return clone(this.tagRequests); }
+  async addTagRequest(item) {
+    await setDoc(doc(this.firestore, "tagRequests", item.id), clean(item));
+    this.tagRequests.unshift(clone(item));
+  }
+  async updateTagRequest(item) {
+    await setDoc(doc(this.firestore, "tagRequests", item.id), clean(item));
+    this.tagRequests = this.tagRequests.map(existing => existing.id === item.id ? clone(item) : existing);
+  }
+  async saveReviewedTagRequest(item, catalog) {
+    const batch = writeBatch(this.firestore);
+    batch.set(doc(this.firestore, "tagRequests", item.id), clean(item));
+    if (catalog) batch.set(doc(this.firestore, "catalog", "current"), clean(catalog));
+    await batch.commit();
+    this.tagRequests = this.tagRequests.map(existing => existing.id === item.id ? clone(item) : existing);
+    if (catalog) {
+      this.catalog = clone(catalog);
+      this.catalogExists = true;
+    }
+  }
+  async saveTagRequests(items) {
+    const batch = writeBatch(this.firestore);
+    for (const item of items) batch.set(doc(this.firestore, "tagRequests", item.id), clean(item));
+    await batch.commit();
+    this.tagRequests = clone(items);
+  }
+  getReports() { return clone(this.reports); }
+  async addReport(item) {
+    await setDoc(doc(this.firestore, "reports", item.id), clean(item));
+    this.reports.unshift(clone(item));
+  }
+  async updateReport(item) {
+    await setDoc(doc(this.firestore, "reports", item.id), clean(item));
+    this.reports = this.reports.map(existing => existing.id === item.id ? clone(item) : existing);
+  }
+  async saveReports(items) {
+    const batch = writeBatch(this.firestore);
+    for (const item of items) batch.set(doc(this.firestore, "reports", item.id), clean(item));
+    await batch.commit();
+    this.reports = clone(items);
+  }
+  getAuditLog() { return clone(this.auditLog); }
+  async addAuditLog(item) {
+    await setDoc(doc(this.firestore, "auditLog", item.id), clean(item));
+    this.auditLog = [clone(item), ...this.auditLog].slice(0, 100);
+  }
+  async saveAuditLog(items) {
+    const batch = writeBatch(this.firestore);
+    for (const item of items) batch.set(doc(this.firestore, "auditLog", item.id), clean(item));
+    await batch.commit();
+    this.auditLog = clone(items);
+  }
+  reset() { this.guestRepository.reset(); }
+}

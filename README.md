@@ -1,6 +1,6 @@
-# 幕選前端示範
+# 幕選
 
-本專案以 HTML、CSS 與原生 JavaScript ES Modules 實作，尚未連接 Firebase 或外部 AI／作品資料 API。登入、權限、作品管理與使用者資料都由瀏覽器中的模擬服務和 localStorage 提供。
+本專案以 HTML、CSS 與原生 JavaScript ES Modules 實作。Google 登入與 Firestore 使用 Firebase Web SDK；訪客偏好仍留在目前瀏覽器，登入帳號資料依 Firebase UID 分開保存，不會匯入訪客內容。作品目錄與平台資訊目前仍以示範資料起始，沒有連接外部 AI 或作品資料 API。
 
 ## 本機啟動
 
@@ -10,12 +10,22 @@
 
 接著開啟 http://localhost:8000。不要直接以 file:// 開啟，因為瀏覽器會限制 ES Module 載入。
 
-## 模擬帳號
+## Firebase 設定狀態
 
-- 管理者／系統擁有者：owner@demo.local
-- 任意其他格式正確的電子郵件：一般登入使用者
+專案已註冊 Firebase 網頁應用，Firestore 建立於 `asia-east1`。Google 登入已在 Firebase Console 啟用，授權網域包含 `deeeee123123.github.io`，Firestore 安全規則亦已發佈。登入及雲端資料功能需由已授權網域開啟網站。
 
-模擬登入不會連到 Google，不能視為真正的登入安全機制。每個登入電子郵件與訪客模式的資料分開存在同一瀏覽器；清除網站儲存資料會清除示範資料。
+`firestore.rules` 是安全規則範本，Console 中已發佈的規則以系統擁有者實際 Google 帳號為準。若日後要從程式庫重新發佈規則，請先將 `REPLACE_WITH_OWNER_EMAIL` 換成擁有者信箱；請勿將私人信箱提交至程式庫。
+
+資料模型：
+
+- `catalog/current`：共用作品目錄、標籤與平台。
+- `users/{uid}`：登入者的偏好、收藏、回饋及個人標籤。
+- `admins/{uid}`、`adminInvites/{email}`：管理者角色和擁有者的邀請名單。
+- `tagRequests/{requestId}`：共用分類申請。
+- `reports/{reportId}`：作品資料回報。
+- `auditLog/{entryId}`：管理操作紀錄。
+
+系統擁有者首次登入時，安全規則會允許建立自己的 owner 角色；只有 owner 能管理管理者邀請。已邀請的管理者登入後才會取得管理角色。使用者資料不能由其他登入帳號讀寫。
 
 ## 測試
 
@@ -27,4 +37,4 @@
 
     https://deeeee123123.github.io/1204/
 
-登入與使用者資料仍是瀏覽器端的示範功能；本網站尚未連接 Firebase 或外部 API。
+Firebase 的用戶端設定不是服務帳戶金鑰；Firestore Rules 負責限制資料存取。不要將服務帳戶 JSON、私鑰或管理員金鑰加入網站程式碼。

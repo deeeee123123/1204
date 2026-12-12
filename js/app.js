@@ -1,14 +1,20 @@
-import { accessTypeLabels, endingOptions, hardExclusionOptions, ownerEmail } from "./data/mock-data.js";
-import { MockAuthService } from "./services/auth-service.js";
-import { MockCatalogService } from "./services/catalog-service.js";
+import { accessTypeLabels, endingOptions, hardExclusionOptions } from "./data/mock-data.js";
+import { firebaseAuth, googleProvider, firestore } from "./firebase/firebase-client.js";
+import { FirebaseAuthService } from "./services/firebase-auth-service.js";
+import { FirebaseRepository } from "./services/firebase-repository.js";
+import { CatalogService } from "./services/catalog-service.js";
 import { LocalRepository } from "./services/local-repository.js";
 import { getRecommendations } from "./services/recommendation-engine.js?v=minimum-three-matches";
 
 const app = document.querySelector("#app");
 const toastRoot = document.querySelector("#toast-root");
-const repository = new LocalRepository();
-const auth = new MockAuthService(repository);
-const catalog = new MockCatalogService(repository, auth);
+app.innerHTML = '<main class="page-content"><section class="panel"><h1>正在連線幕選服務…</h1><p class="small muted">正在載入 Firebase 與作品資料。</p></section></main>';
+const guestRepository = new LocalRepository();
+const repository = new FirebaseRepository(firestore, guestRepository);
+await repository.initialize();
+const auth = new FirebaseAuthService(firebaseAuth, googleProvider, repository);
+await auth.ready;
+const catalog = new CatalogService(repository, auth);
 const state = { modal: null, editingTitleId: null, editingTagId: null, toastTimer: null };
 
 const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({
@@ -17,7 +23,7 @@ const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({
 const routePath = () => decodeURIComponent((location.hash.replace(/^#\/?/, "") || "welcome").split("?")[0]);
 const go = path => { location.hash = "/" + path.replace(/^\//, ""); };
 const getUser = () => auth.currentUser();
-const identity = () => getUser() ? "user:" + getUser().email : "guest";
+const identity = () => getUser() ? "user:" + getUser().uid : "guest";
 const profile = () => catalog.getProfile(identity());
 const saveProfile = value => catalog.saveProfile(identity(), value);
 const isAdmin = () => Boolean(getUser() && auth.isAdmin(getUser().email));
@@ -69,7 +75,8 @@ function renderHeader() {
 }
 
 function renderDemoBanner() {
-  return '<div class="demo-banner"><strong>前端示範資料</strong><span>作品、心得與平台供應均為模擬內容，並非即時或實際授權資訊。</span></div>';
+  if (repository.connectionError) return '<div class="demo-banner"><strong>Firebase 連線待確認</strong><span>目前顯示作品示範資料；登入或儲存失敗時，請檢查 Firebase Authentication、Firestore 安全規則與網路連線。</span></div>';
+  return '<div class="demo-banner"><strong>作品示範資料</strong><span>作品、心得摘要與平台供應資訊為示範內容，並非即時或實際授權資訊。</span></div>';
 }
 
 function renderFooter() {
@@ -238,7 +245,7 @@ function renderSaved() {
 }
 
 function renderTagRequest() {
-  if (!getUser()) return '<main class="page-content"><div class="panel admin-editor"><p class="eyebrow">SHARED CATEGORIES</p><h1>申請共用分類</h1><p class="lead">登入後才能追蹤申請狀態；訪客的個人標籤仍留在目前瀏覽器。</p><button class="btn btn-primary" data-action="open-login">Google 示範登入</button></div></main>';
+  if (!getUser()) return '<main class="page-content"><div class="panel admin-editor"><p class="eyebrow">SHARED CATEGORIES</p><h1>申請共用分類</h1><p class="lead">登入後才能追蹤申請狀態；訪客的個人標籤仍留在目前瀏覽器。</p><button class="btn btn-primary" data-action="open-login">使用 Google 登入</button></div></main>';
   const requests = catalog.listTagRequests().filter(item => item.requester === getUser().email);
   return '<main class="page-content"><div class="page-heading"><p class="eyebrow">SHARED CATEGORIES</p><h1>申請共用分類</h1><p class="lead">提出你建立的個人標籤，讓管理者檢查後納入共用作品分類。</p></div>' +
     '<div class="prefs-layout"><section class="panel"><form id="tag-request-form" class="form-grid">' +
@@ -272,7 +279,7 @@ function renderAdminFrame(content) {
 }
 
 function renderAdmin() {
-  if (!isAdmin()) return '<main class="page-content"><div class="empty-state"><h1>此頁面僅供管理者使用</h1><p>請以已授權的 Google 示範帳號登入。</p><button class="btn btn-primary" data-action="open-login">登入</button></div></main>';
+  if (!isAdmin()) return '<main class="page-content"><div class="empty-state"><h1>此頁面僅供管理者使用</h1><p>請以已授權的 Google 帳號登入。</p><button class="btn btn-primary" data-action="open-login">登入</button></div></main>';
   const path = routePath();
   if (path === "admin") return renderAdminFrame(renderAdminHome());
   if (path === "admin/titles") return renderAdminFrame(renderAdminTitles());
@@ -407,17 +414,15 @@ function renderRoute() {
 function renderLoginModal() {
   if (state.modal !== "login") return "";
   return '<div class="modal-backdrop" data-action="backdrop-close"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="login-title">' +
-    '<div class="modal-head"><div><p class="eyebrow">ACCOUNT SYNC</p><h2 id="login-title">登入以同步</h2><p class="small muted">此階段使用模擬登入；不會連到 Google 或 Firebase。</p></div><button class="icon-button" data-action="close-modal" aria-label="關閉">×</button></div>' +
-    '<form id="login-form"><div class="field"><label for="login-email">Google 帳號電子郵件</label><input id="login-email" name="email" type="email" required placeholder="you@example.com" autocomplete="email"></div>' +
-    '<p class="small muted spacer-top">管理員測試帳號：' + esc(ownerEmail) + '。其他電子郵件會以一般登入者模擬。</p>' +
-    '<div class="modal-actions"><button class="btn btn-secondary" type="button" data-action="close-modal">取消</button><button class="btn btn-primary" type="submit">開始模擬登入</button></div></form></section></div>';
+    '<div class="modal-head"><div><p class="eyebrow">ACCOUNT SYNC</p><h2 id="login-title">登入以同步</h2><p class="small muted">使用 Google 帳號登入；訪客資料與帳號資料分開保存，不會合併。</p></div><button class="icon-button" data-action="close-modal" aria-label="關閉">×</button></div>' +
+    '<div class="modal-actions"><button class="btn btn-secondary" type="button" data-action="close-modal">取消</button><button class="btn btn-primary" type="button" data-action="google-sign-in">使用 Google 登入</button></div></section></div>';
 }
 
 function render() {
   app.innerHTML = '<div class="app-shell">' + renderHeader() + renderDemoBanner() + renderRoute() + renderFooter() + '</div>' + renderLoginModal();
 }
 
-function toggleInteraction(titleId, key) {
+async function toggleInteraction(titleId, key) {
   const p = profile();
   p.interactions ||= {};
   const item = p.interactions[titleId] || {};
@@ -425,7 +430,7 @@ function toggleInteraction(titleId, key) {
   item.titleId = titleId;
   if (!item.favorite && !item.watched && !item.notSuitable && !item.suitabilityRating) delete p.interactions[titleId];
   else p.interactions[titleId] = item;
-  saveProfile(p);
+  await saveProfile(p);
 }
 
 function readFormData(form) {
@@ -435,48 +440,57 @@ function readFormData(form) {
 function showLogin() {
   state.modal = "login";
   render();
-  document.querySelector("#login-email")?.focus();
 }
 
 function applyHashRouting() {
   if (routePath() === "admin/managers" && !isOwner()) {
-    // The screen still explains the restriction; this is UI behavior only. Firebase Rules will enforce it later.
+    // Firestore Rules enforce the owner-only control even if this route is entered manually.
   }
   render();
 }
 
-app.addEventListener("click", event => {
+app.addEventListener("click", async event => {
+  try {
   const target = event.target.closest("[data-action]");
   if (!target) return;
   const action = target.dataset.action;
   const id = target.dataset.id;
   if (action === "start-exploring") return go("preferences");
   if (action === "open-login") return showLogin();
+  if (action === "google-sign-in") {
+    try {
+      await auth.signIn();
+      state.modal = null;
+      notify("Google 登入成功。訪客資料仍保持分開。");
+      render();
+    } catch (error) { notify(error.message || "Google 登入失敗，請再試一次。", true); }
+    return;
+  }
   if (action === "close-modal") { state.modal = null; return render(); }
   if (action === "backdrop-close" && event.target === target) { state.modal = null; return render(); }
   if (action === "sign-out") {
-    auth.signOut();
+    await auth.signOut();
     notify("已登出。訪客資料仍留在這台瀏覽器。");
     return render();
   }
   if (action === "toggle-favorite" || action === "toggle-watched") {
-    toggleInteraction(id, action === "toggle-favorite" ? "favorite" : "watched");
+    await toggleInteraction(id, action === "toggle-favorite" ? "favorite" : "watched");
     notify(action === "toggle-favorite" ? "已更新收藏清單。" : "已更新看過狀態。");
     return render();
   }
   if (action === "not-suitable") {
-    toggleInteraction(id, "notSuitable");
+    await toggleInteraction(id, "notSuitable");
     notify("已更新不合喜好回饋，推薦會避開這部作品。");
     return render();
   }
   if (action === "remove-private-tag") {
-    catalog.removePrivateTag(identity(), id);
+    await catalog.removePrivateTag(identity(), id);
     notify("已移除個人標籤。");
     return render();
   }
   if (action === "add-private-tag") {
     try {
-      catalog.addPrivateTag(identity(), document.querySelector("#new-private-tag")?.value);
+      await catalog.addPrivateTag(identity(), document.querySelector("#new-private-tag")?.value);
       notify("已新增個人標籤。");
       render();
     } catch (error) { notify(error.message, true); }
@@ -501,65 +515,65 @@ app.addEventListener("click", event => {
     return;
   }
   if (action === "toggle-shared-tag") {
-    try { catalog.archiveSharedTag(id); notify("共用分類狀態已更新。"); render(); }
+    try { await catalog.archiveSharedTag(id); notify("共用分類狀態已更新。"); render(); }
     catch (error) { notify(error.message, true); }
     return;
   }
   if (action === "archive-title") {
-    try { catalog.archiveTitle(id); notify("作品狀態已更新。"); render(); } catch (error) { notify(error.message, true); }
+    try { await catalog.archiveTitle(id); notify("作品狀態已更新。"); render(); } catch (error) { notify(error.message, true); }
     return;
   }
   if (action === "approve-tag" || action === "reject-tag") {
     try {
-      catalog.reviewTagRequest(id, action === "approve-tag" ? "approved" : "rejected");
+      await catalog.reviewTagRequest(id, action === "approve-tag" ? "approved" : "rejected");
       notify(action === "approve-tag" ? "分類已核准並加入共用分類。" : "申請已退回。");
       render();
     } catch (error) { notify(error.message, true); }
     return;
   }
   if (action === "resolve-report") {
-    try { catalog.updateReport(id, "resolved"); notify("回報已標記為處理完成。"); render(); }
+    try { await catalog.updateReport(id, "resolved"); notify("回報已標記為處理完成。"); render(); }
     catch (error) { notify(error.message, true); }
     return;
   }
   if (action === "remove-admin") {
     if (!window.confirm("確定移除 " + target.dataset.email + " 的管理者權限？")) return;
-    try { catalog.removeAdmin(target.dataset.email); notify("管理者已移除。"); render(); }
+    try { await catalog.removeAdmin(target.dataset.email); notify("管理者已移除。"); render(); }
     catch (error) { notify(error.message, true); }
     return;
   }
+  } catch (error) {
+    notify(error.message || "Firebase 操作失敗，請檢查連線與安全規則後重試。", true);
+  }
 });
 
-app.addEventListener("change", event => {
+app.addEventListener("change", async event => {
+  try {
   const target = event.target;
   if (target.dataset.action === "include-watched") {
-    const p = profile(); p.preferences.includeWatched = target.checked; saveProfile(p); render();
+    const p = profile(); p.preferences.includeWatched = target.checked; await saveProfile(p); render();
   }
   if (target.dataset.action === "only-platforms") {
-    const p = profile(); p.preferences.onlySelectedPlatforms = target.checked; saveProfile(p); render();
+    const p = profile(); p.preferences.onlySelectedPlatforms = target.checked; await saveProfile(p); render();
   }
   if (target.name === "result-platform") {
     const p = profile();
     const selected = new Set(p.preferences.selectedPlatforms || []);
     if (target.checked) selected.add(target.value); else selected.delete(target.value);
     p.preferences.selectedPlatforms = [...selected];
-    saveProfile(p); render();
+    await saveProfile(p); render();
+  }
+  } catch (error) {
+    notify(error.message || "Firebase 儲存失敗，請檢查連線後重試。", true);
   }
 });
 
-app.addEventListener("submit", event => {
+app.addEventListener("submit", async event => {
   const form = event.target;
   event.preventDefault();
   const formId = form.getAttribute("id");
   const data = readFormData(form);
   try {
-    if (formId === "login-form") {
-      auth.signIn(data.get("email"));
-      state.modal = null;
-      notify("已切換到模擬登入帳號；訪客資料沒有合併。");
-      render();
-      return;
-    }
     if (formId === "prefs-form") {
       const p = profile();
       p.preferences = {
@@ -573,29 +587,29 @@ app.addEventListener("submit", event => {
         selectedPlatforms: data.getAll("selectedPlatforms"),
         onlySelectedPlatforms: data.get("onlySelectedPlatforms") === "on"
       };
-      saveProfile(p);
+      await saveProfile(p);
       notify("偏好已儲存，推薦已更新。");
       return go("recommendations");
     }
     if (formId === "tag-request-form") {
-      catalog.submitTagRequest(getUser()?.email, data.get("name"), data.get("description"));
+      await catalog.submitTagRequest(getUser()?.email, data.get("name"), data.get("description"));
       notify("分類申請已送出。");
       return render();
     }
     if (formId === "report-form") {
       const description = String(data.get("description") || "").trim();
       if (description.length < 5) throw new Error("請至少輸入 5 個字說明問題。");
-      catalog.submitReport({ targetId: data.get("targetId"), type: data.get("type"), description });
+      await catalog.submitReport({ targetId: data.get("targetId"), type: data.get("type"), description });
       notify("感謝回報，資料管理者會核對內容。");
       return go("recommendations");
     }
     if (formId === "manager-form") {
-      catalog.addAdmin(data.get("email"));
+      await catalog.addAdmin(data.get("email"));
       notify("管理者已加入名單。");
       return render();
     }
     if (formId === "shared-tag-form") {
-      catalog.saveSharedTag({
+      await catalog.saveSharedTag({
         id: data.get("id") || undefined,
         name: data.get("name"),
         synonyms: String(data.get("synonyms") || "").split(",").map(value => value.trim()).filter(Boolean),
@@ -623,7 +637,7 @@ app.addEventListener("submit", event => {
         status: providerDates[index] ? "confirmed" : "pending",
         region: "TW"
       })).filter(item => item.providerId || item.url);
-      catalog.saveTitle({
+      await catalog.saveTitle({
         ...(current || {}),
         id: data.get("id") || undefined,
         title: data.get("title"),
@@ -656,6 +670,7 @@ app.addEventListener("submit", event => {
 });
 
 window.addEventListener("hashchange", applyHashRouting);
+window.addEventListener("auth-state-updated", render);
 window.addEventListener("keydown", event => {
   if (event.key === "Escape" && state.modal) { state.modal = null; render(); }
 });

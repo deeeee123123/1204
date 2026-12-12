@@ -95,10 +95,19 @@ export class LocalRepository {
 
   getTagRequests() { return this.readState().tagRequests; }
   saveTagRequests(items) { return this.update(state => { state.tagRequests = items; }); }
+  addTagRequest(item) { return this.saveTagRequests([item, ...this.getTagRequests()]); }
+  updateTagRequest(item) { return this.saveTagRequests(this.getTagRequests().map(existing => existing.id === item.id ? item : existing)); }
+  saveReviewedTagRequest(item, catalog) {
+    this.updateTagRequest(item);
+    if (catalog) this.saveCatalog(catalog);
+  }
   getReports() { return this.readState().reports; }
   saveReports(items) { return this.update(state => { state.reports = items; }); }
+  addReport(item) { return this.saveReports([item, ...this.getReports()]); }
+  updateReport(item) { return this.saveReports(this.getReports().map(existing => existing.id === item.id ? item : existing)); }
   getAuditLog() { return this.readState().auditLog; }
   saveAuditLog(items) { return this.update(state => { state.auditLog = items; }); }
+  addAuditLog(item) { return this.saveAuditLog([item, ...this.getAuditLog()].slice(0, 100)); }
 
   reset() {
     this.writeState(initialState());

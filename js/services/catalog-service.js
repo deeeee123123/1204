@@ -1,4 +1,4 @@
-export class MockCatalogService {
+export class CatalogService {
   constructor(repository, auth) {
     this.repository = repository;
     this.auth = auth;
@@ -19,6 +19,7 @@ export class MockCatalogService {
   listTitles() { return this.repository.getCatalog().titles; }
   listSharedTags() { return this.repository.getCatalog().sharedTags; }
   listPlatforms() { return this.repository.getCatalog().platforms; }
+
   saveSharedTag(input) {
     const user = this.requireAdmin();
     const name = String(input.name || "").trim();
@@ -29,8 +30,9 @@ export class MockCatalogService {
     const existing = catalog.sharedTags.find(item => item.id === input.id);
     if (existing) Object.assign(existing, input, { name, updatedAt: new Date().toISOString() });
     else catalog.sharedTags.push({ ...input, id: "tag-" + Date.now(), name, status: "active", createdAt: new Date().toISOString() });
-    this.repository.saveCatalog(catalog);
-    this.audit(user.email, existing ? "編輯共用分類" : "新增共用分類", "sharedTag", existing?.id || catalog.sharedTags[catalog.sharedTags.length - 1].id);
+    const tagId = existing?.id || catalog.sharedTags[catalog.sharedTags.length - 1].id;
+    const save = this.repository.saveCatalog(catalog);
+    return Promise.resolve(save).then(() => this.audit(user.email, existing ? "編輯共用分類" : "新增共用分類", "sharedTag", tagId));
   }
 
   archiveSharedTag(tagId) {
@@ -40,9 +42,10 @@ export class MockCatalogService {
     if (!item) throw new Error("找不到共用分類。");
     item.status = item.status === "archived" ? "active" : "archived";
     item.updatedAt = new Date().toISOString();
-    this.repository.saveCatalog(catalog);
-    this.audit(user.email, item.status === "archived" ? "停用共用分類" : "啟用共用分類", "sharedTag", tagId);
+    const save = this.repository.saveCatalog(catalog);
+    return Promise.resolve(save).then(() => this.audit(user.email, item.status === "archived" ? "停用共用分類" : "啟用共用分類", "sharedTag", tagId));
   }
+
   getProfile(identity) { return this.repository.getProfile(identity); }
   saveProfile(identity, profile) { return this.repository.saveProfile(identity, profile); }
   listTagRequests() { return this.repository.getTagRequests(); }
@@ -56,13 +59,13 @@ export class MockCatalogService {
     const profile = this.repository.getProfile(identity);
     if (profile.privateTags.some(item => item.name.toLowerCase() === normalized.toLowerCase())) throw new Error("這個個人標籤已存在。");
     profile.privateTags.push({ id: "personal-" + Date.now(), name: normalized });
-    this.repository.saveProfile(identity, profile);
+    return this.repository.saveProfile(identity, profile);
   }
 
   removePrivateTag(identity, tagId) {
     const profile = this.repository.getProfile(identity);
     profile.privateTags = profile.privateTags.filter(item => item.id !== tagId);
-    this.repository.saveProfile(identity, profile);
+    return this.repository.saveProfile(identity, profile);
   }
 
   submitTagRequest(userEmail, name, description) {
@@ -75,9 +78,9 @@ export class MockCatalogService {
     if (duplicate || requests.some(item => item.name.toLowerCase() === normalized.toLowerCase() && item.status === "pending")) {
       throw new Error("共用分類或待審申請中已有相同名稱。");
     }
-    requests.unshift({
-      id: "tag-request-" + Date.now(),
-      requester: userEmail,
+    return this.repository.addTagRequest({
+      id: "tag-request-" + crypto.randomUUID(),
+      requester: userEmail.toLowerCase(),
       name: normalized,
       description: String(description || "").trim(),
       status: "pending",
@@ -85,7 +88,6 @@ export class MockCatalogService {
       reviewer: null,
       reviewNote: ""
     });
-    this.repository.saveTagRequests(requests);
   }
 
   reviewTagRequest(requestId, decision, note = "") {
@@ -98,14 +100,16 @@ export class MockCatalogService {
     item.reviewer = reviewer.email;
     item.reviewNote = String(note || "").trim();
     item.reviewedAt = new Date().toISOString();
-    this.repository.saveTagRequests(requests);
+    let catalog = null;
     if (decision === "approved") {
-      const catalog = this.repository.getCatalog();
+      catalog = this.repository.getCatalog();
       const id = "tag-" + item.name.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "-") + "-" + Date.now();
       catalog.sharedTags.push({ id, name: item.name, synonyms: [], description: item.description || "", status: "active" });
-      this.repository.saveCatalog(catalog);
     }
-    this.audit(reviewer.email, "分類申請" + (decision === "approved" ? "核准" : "退回"), "tagRequest", requestId);
+    const save = this.repository.saveReviewedTagRequest
+      ? this.repository.saveReviewedTagRequest(item, catalog)
+      : Promise.all([this.repository.updateTagRequest(item), catalog ? this.repository.saveCatalog(catalog) : Promise.resolve()]);
+    return Promise.resolve(save).then(() => this.audit(reviewer.email, "分類申請" + (decision === "approved" ? "核准" : "退回"), "tagRequest", requestId));
   }
 
   saveTitle(titleInput) {
@@ -114,17 +118,18 @@ export class MockCatalogService {
     const catalog = this.repository.getCatalog();
     const existing = catalog.titles.find(item => item.id === titleInput.id);
     const normalized = { ...titleInput, title: titleInput.title.trim(), updatedAt: new Date().toISOString() };
+    let action;
     if (existing) {
       Object.assign(existing, normalized);
-      this.audit(user.email, "編輯作品", "title", existing.id);
+      action = "編輯作品";
     } else {
       normalized.id = titleInput.id || "title-" + Date.now();
       normalized.status = normalized.status || "published";
       catalog.titles.unshift(normalized);
-      this.audit(user.email, "新增作品", "title", normalized.id);
+      action = "新增作品";
     }
-    this.repository.saveCatalog(catalog);
-    return normalized;
+    const save = this.repository.saveCatalog(catalog);
+    return Promise.resolve(save).then(() => this.audit(user.email, action, "title", existing?.id || normalized.id)).then(() => normalized);
   }
 
   archiveTitle(titleId) {
@@ -134,8 +139,8 @@ export class MockCatalogService {
     if (!item) throw new Error("找不到作品。");
     item.status = item.status === "published" ? "archived" : "published";
     item.updatedAt = new Date().toISOString();
-    this.repository.saveCatalog(catalog);
-    this.audit(user.email, item.status === "archived" ? "下架作品" : "重新上架作品", "title", titleId);
+    const save = this.repository.saveCatalog(catalog);
+    return Promise.resolve(save).then(() => this.audit(user.email, item.status === "archived" ? "下架作品" : "重新上架作品", "title", titleId));
   }
 
   addAdmin(email) {
@@ -145,8 +150,8 @@ export class MockCatalogService {
     const admins = this.repository.getAdminEmails();
     if (admins.includes(normalized)) throw new Error("這個帳號已在管理者名單中。");
     admins.push(normalized);
-    this.repository.setAdminEmails(admins);
-    this.audit(owner.email, "新增管理者", "admin", normalized);
+    const update = this.repository.setAdminEmails(admins);
+    return Promise.resolve(update).then(() => this.audit(owner.email, "新增管理者", "admin", normalized));
   }
 
   removeAdmin(email) {
@@ -155,20 +160,18 @@ export class MockCatalogService {
     const admins = this.repository.getAdminEmails();
     if (normalized === owner.email) throw new Error("不能移除系統擁有者。");
     if (!admins.includes(normalized)) throw new Error("找不到這位管理者。");
-    this.repository.setAdminEmails(admins.filter(item => item !== normalized));
-    this.audit(owner.email, "移除管理者", "admin", normalized);
+    const update = this.repository.setAdminEmails(admins.filter(item => item !== normalized));
+    return Promise.resolve(update).then(() => this.audit(owner.email, "移除管理者", "admin", normalized));
   }
 
   submitReport(report) {
-    const reports = this.repository.getReports();
-    reports.unshift({
+    return this.repository.addReport({
       ...report,
-      id: "report-" + Date.now(),
+      id: "report-" + crypto.randomUUID(),
       status: "pending",
       createdAt: new Date().toISOString(),
       reporter: this.auth.currentUser()?.email || "訪客"
     });
-    this.repository.saveReports(reports);
   }
 
   updateReport(reportId, status) {
@@ -179,13 +182,15 @@ export class MockCatalogService {
     item.status = status;
     item.handledBy = reviewer.email;
     item.handledAt = new Date().toISOString();
-    this.repository.saveReports(reports);
-    this.audit(reviewer.email, "更新資料回報", "report", reportId);
+    const update = this.repository.updateReport(item);
+    return Promise.resolve(update).then(() => this.audit(reviewer.email, "更新資料回報", "report", reportId));
   }
 
   audit(actor, action, entityType, entityId) {
-    const logs = this.repository.getAuditLog();
-    logs.unshift({ id: "audit-" + Date.now(), actor, action, entityType, entityId, createdAt: new Date().toISOString() });
-    this.repository.saveAuditLog(logs.slice(0, 100));
+    const item = { id: "audit-" + crypto.randomUUID(), actor, action, entityType, entityId, createdAt: new Date().toISOString() };
+    return this.repository.addAuditLog(item);
   }
 }
+
+// Kept as an alias for the existing unit tests and local demo callers.
+export { CatalogService as MockCatalogService };
