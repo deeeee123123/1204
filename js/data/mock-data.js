@@ -349,9 +349,9 @@ export function mergeSeedCatalog(catalog) {
 }
 
 export const defaultPreferences = {
-  genres: ["drama", "romance"],
-  filmRuntime: "120",
-  seriesRuntime: "45",
+  genres: [],
+  filmRuntime: "",
+  seriesRuntime: "",
   endings: [],
   actorAppeal: false,
   hardExclusions: [],

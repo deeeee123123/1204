@@ -1,4 +1,4 @@
-import { accessTypeLabels, endingOptions, hardExclusionOptions } from "./data/mock-data.js?v=title-requests-series-20261212";
+import { accessTypeLabels, endingOptions, hardExclusionOptions } from "./data/mock-data.js?v=detail-tags-empty-preferences-20261212";
 import { firebaseAuth, googleProvider, firestore } from "./firebase/firebase-client.js";
 import { FirebaseAuthService } from "./services/firebase-auth-service.js?v=auth-account-picker-20261212";
 import { FirebaseRepository } from "./services/firebase-repository.js?v=title-tag-requests-20261212";
@@ -155,8 +155,8 @@ function renderSummary() {
   const platforms = (prefs.selectedPlatforms || []).map(providerName);
   return '<div class="summary-bar"><span class="summary-label">推薦依據</span>' +
     (selected.length ? '<span class="summary-chip">類型 ' + esc(selected.join("、")) + '</span>' : '<span class="summary-chip">類型不限</span>') +
-    '<span class="summary-chip">電影 ' + (prefs.filmRuntime === "any" ? "片長不限" : esc(prefs.filmRuntime + " 分鐘內")) + '</span>' +
-    '<span class="summary-chip">影集單集 ' + (prefs.seriesRuntime === "any" ? "片長不限" : esc(prefs.seriesRuntime + " 分鐘內")) + '</span>' +
+    '<span class="summary-chip">電影 ' + (prefs.filmRuntime && prefs.filmRuntime !== "any" ? esc(prefs.filmRuntime + " 分鐘內") : "片長不限") + '</span>' +
+    '<span class="summary-chip">影集單集 ' + (prefs.seriesRuntime && prefs.seriesRuntime !== "any" ? esc(prefs.seriesRuntime + " 分鐘內") : "片長不限") + '</span>' +
     (ending.length ? '<span class="summary-chip">結局 ' + esc(ending.join("、")) + '</span>' : '<span class="summary-chip">結局不在意</span>') +
     (prefs.actorAppeal ? '<span class="summary-chip">演員偏好</span>' : "") +
     (platforms.length ? '<span class="summary-chip">平台 ' + esc(platforms.join("、")) + '</span>' : "") +
@@ -172,8 +172,8 @@ function renderResultsAside() {
   return '<aside class="results-aside"><section class="panel aside-card"><h3>你的觀影線索</h3><p class="small muted">偏好可以略過，也能隨時修改。</p>' +
     '<div class="aside-section"><small>喜歡的方向</small><p>' + (selected.length ? selected.map(esc).join("、") : "不限") +
     (tags.length ? " · 個人：" + tags.map(item => esc(item.name)).join("、") : "") + '</p></div>' +
-    '<div class="aside-section"><small>片長偏好</small><p>電影 ' + (prefs.filmRuntime === "any" ? "不限" : esc(prefs.filmRuntime + " 分鐘內")) +
-    " · 影集單集 " + (prefs.seriesRuntime === "any" ? "不限" : esc(prefs.seriesRuntime + " 分鐘內")) + '</p></div>' +
+    '<div class="aside-section"><small>片長偏好</small><p>電影 ' + (prefs.filmRuntime && prefs.filmRuntime !== "any" ? esc(prefs.filmRuntime + " 分鐘內") : "不限") +
+    " · 影集單集 " + (prefs.seriesRuntime && prefs.seriesRuntime !== "any" ? esc(prefs.seriesRuntime + " 分鐘內") : "不限") + '</p></div>' +
     '<div class="aside-section"><small>演員偏好</small><p>' + (prefs.actorAppeal ? "外型吸引力列入匹配條件" : "未設定，不計入匹配") + '</p></div>' +
     '<div class="aside-section"><label class="check-line"><input type="checkbox" data-action="include-watched"' + (prefs.includeWatched ? " checked" : "") + '> <span>包含看過作品</span></label>' +
     '<small>已看作品預設隱藏</small></div></section>' +
@@ -273,12 +273,12 @@ function renderPreferences() {
 function renderDetail(id) {
   const title = titleById(id);
   if (!title) return '<main class="page-content"><div class="empty-state"><h2>找不到這部作品</h2><a class="btn btn-primary" href="#/recommendations">返回推薦</a></div></main>';
-  const matching = getRecommendations([title], profile().preferences, profile().interactions, 1).items[0];
-  const reasons = matching?.reasons || [];
   const providers = (title.availability || []).filter(item => item.status === "confirmed");
   const interaction = profile().interactions?.[title.id] || {};
   const sharedTags = catalog.listSharedTags();
-  const titleTags = (title.sharedTagIds || []).map(tagId => sharedTags.find(tag => tag.id === tagId)).filter(Boolean);
+  const titleTags = (title.sharedTagIds || []).map(tagId => sharedTags.find(tag => tag.id === tagId) || { id: tagId, name: tagId });
+  const preferredTagIds = new Set(profile().preferences.genres || []);
+  const matchingPreferenceTags = titleTags.filter(tag => preferredTagIds.has(tag.id));
   const myTagRequests = getUser() ? catalog.listTitleTagRequests().filter(item => item.titleId === title.id && item.requester === getUser().email) : [];
   const relatedTitles = title.seriesGroupId
     ? catalog.listTitles().filter(item => item.id !== title.id && item.status === "published" && item.seriesGroupId === title.seriesGroupId)
@@ -288,12 +288,12 @@ function renderDetail(id) {
   return '<main class="page-content"><div class="detail-topline"><a class="text-link" href="#/recommendations">← 回到推薦結果</a><button class="btn btn-secondary btn-small" data-action="report-title" data-id="' + esc(title.id) + '">回報資料錯誤</button></div>' +
     '<div class="detail-layout"><div class="poster detail-poster ' + workMoodClass(title) + '"><div class="poster-art ' + esc(title.art || "tide") + '"></div><span class="poster-type">' + titleTypeName(title) + ' · ' + esc(title.releaseYear) + '</span><div class="poster-copy"><h3>' + esc(title.title) + '</h3><small>' + esc(title.originalTitle || "") + '</small></div></div>' +
     '<section class="detail-main"><div><p class="detail-meta">' + titleTypeName(title) + ' · ' + esc(title.releaseYear) + ' · ' + esc(formatLength(title)) + '</p><h1 class="detail-title">' + esc(title.title) + '</h1>' +
-    '<div class="match-reasons spacer-top">' + reasons.map(item => '<span class="tag">' + esc(item) + '</span>').join("") + '</div></div>' +
-    '<section class="title-tags-section"><div class="section-heading-row"><h2>作品標籤</h2>' + (!isAdmin() ? '<a class="btn btn-secondary btn-small" href="#/title-tag-request/' + encodeURIComponent(title.id) + '">＋ 建議補充標籤</a>' : '') + '</div>' +
+    '</div><section class="title-tags-section"><div class="section-heading-row"><h2>此作品的所有標籤</h2>' +
+    (isAdmin() ? '<button class="btn btn-secondary btn-small" data-action="edit-title" data-id="' + esc(title.id) + '">編輯作品標籤</button>' : '<a class="btn btn-secondary btn-small" href="#/title-tag-request/' + encodeURIComponent(title.id) + '">＋ 建議補充標籤</a>') + '</div>' +
     (titleTags.length ? '<div class="chip-list">' + titleTags.map(tag => '<span class="tag">' + esc(tag.name) + '</span>').join("") + '</div>' : '<p class="small muted">這部作品目前尚未設定共用標籤。</p>') +
     (myTagRequests.length ? '<div class="title-tag-request-status"><p class="small muted">我的標籤建議</p>' + myTagRequests.map(request => '<div class="manager-row"><span><strong>' + esc((request.tagIds || []).map(tagId => sharedTags.find(tag => tag.id === tagId)?.name || tagId).join("、")) + '</strong><small>' + esc(request.reviewNote || "送出日期：" + localDate(request.createdAt)) + '</small></span><span class="status-pill ' + esc(request.status) + '">' + esc(statusName(request.status)) + '</span></div>').join("") + '</div>' : '') + '</section>' +
     '<section><h2>劇情簡介</h2><p>' + esc(title.synopsis) + '</p></section>' +
-    '<section class="info-card"><h3>這部作品為什麼符合你</h3><div class="match-reasons">' + (reasons.length ? reasons.map(item => '<span class="tag">' + esc(item) + '</span>').join("") : '<span class="small muted">目前沒有命中已設定的偏好，仍可依興趣探索。</span>') + '</div><p class="small muted spacer-top">結局標籤僅描述整體感受，不透露具體情節。</p></section>' +
+    '<section class="info-card"><h3>這部作品為什麼符合你</h3><p class="small muted">顯示此作品標籤與你偏好類型的交集。</p><div class="match-reasons">' + (matchingPreferenceTags.length ? matchingPreferenceTags.map(tag => '<span class="tag">' + esc(tag.name) + '</span>').join("") : '<span class="small muted">' + (preferredTagIds.size ? "此作品標籤與你目前選擇的偏好類型沒有交集。" : "你尚未設定偏好類型，暫無交集標籤。") + '</span>') + '</div><p class="small muted spacer-top">結局標籤僅描述整體感受，不透露具體情節。</p></section>' +
     '<section><h2>網路心得摘要</h2><p class="small muted">整理常見觀點，保留不同意見；可查看來源自行判斷。</p><div class="digest-grid">' +
     '<article class="digest-card positive"><small>常見好評</small><p>' + esc(title.positiveSummary || "資料待整理。") + '</p></article>' +
     '<article class="digest-card critical"><small>常見批評</small><p>' + esc(title.criticalSummary || "資料待整理。") + '</p></article></div>' +
