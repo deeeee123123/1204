@@ -1,9 +1,9 @@
 import { accessTypeLabels, endingOptions, hardExclusionOptions } from "./data/mock-data.js?v=review-preview-20261212";
 import { firebaseAuth, googleProvider, firestore } from "./firebase/firebase-client.js";
 import { FirebaseAuthService } from "./services/firebase-auth-service.js?v=auth-account-picker-20261212";
-import { FirebaseRepository } from "./services/firebase-repository.js?v=review-preview-20261212";
-import { CatalogService } from "./services/catalog-service.js?v=review-preview-20261212";
-import { LocalRepository } from "./services/local-repository.js?v=review-preview-20261212";
+import { FirebaseRepository } from "./services/firebase-repository.js?v=title-personal-tags-20261213";
+import { CatalogService } from "./services/catalog-service.js?v=title-personal-tags-20261213";
+import { LocalRepository } from "./services/local-repository.js?v=title-personal-tags-20261213";
 import { getRecommendations } from "./services/recommendation-engine.js?v=minimum-three-matches";
 
 const app = document.querySelector("#app");
@@ -222,12 +222,14 @@ function renderMovieCard(title, context = {}) {
   const matchingPreferenceTags = (title.sharedTagIds || [])
     .filter(id => preferredTagIds.has(id))
     .map(id => sharedTags.find(tag => tag.id === id)?.name || id);
+  const personalTags = p.titlePersonalTags?.[title.id] || [];
   const availability = (title.availability || []).find(item => item.status === "confirmed");
   const provider = availability ? (platforms.find(item => item.id === availability.providerId)?.name || "其他平台") : "觀看資料待確認";
   return '<article class="card movie-card ' + workMoodClass(title) + '" data-title-id="' + esc(title.id) + '">' + poster(title, "", sharedTags) +
     '<div class="movie-card-body"><p class="movie-meta">' + titleTypeName(title) + " · " + esc(title.releaseYear) + " · " + esc(formatLength(title)) + '</p>' +
     '<h3 class="movie-title">' + esc(title.title) + '</h3>' +
     '<div class="reason-list">' + matchingPreferenceTags.map(tag => '<span class="tag">' + esc(tag) + '</span>').join("") + '</div>' +
+    (personalTags.length ? '<div class="title-personal-tag-preview"><small>我的個人標籤</small><div class="chip-list">' + personalTags.map(tag => renderTitlePersonalTag(tag)).join("") + '</div></div>' : '') +
     '<p class="movie-description">' + esc(title.synopsis) + '</p>' +
     renderReviewPreview(title.id) +
     '<div class="availability-preview"><strong>' + esc(provider) + " · 示意" + '</strong><span class="' + (availability?.accessType === "rent" ? "rent" : "") + '">' + esc(availability ? accessTypeLabels[availability.accessType] : "狀態待確認") + '</span></div>' +
@@ -235,6 +237,13 @@ function renderMovieCard(title, context = {}) {
     '<button class="btn btn-secondary btn-small" data-action="toggle-favorite" data-id="' + esc(title.id) + '">' + (interaction.favorite ? "已收藏" : "+ 收藏") + '</button></div>' +
     '<div class="inline-actions"><button class="link-button" data-action="toggle-watched" data-id="' + esc(title.id) + '">' + (interaction.watched ? "已看過 ✓" : "看過了") + '</button>' +
     '<button class="link-button" data-action="not-suitable" data-id="' + esc(title.id) + '">不合喜好</button></div></div></article>';
+}
+
+function renderTitlePersonalTag(tag, removable = false, titleId = "") {
+  const palette = ["sage", "amber", "rose", "blue", "violet", "teal"];
+  const color = palette.includes(tag.color) ? tag.color : "sage";
+  return '<span class="title-personal-tag title-personal-tag--' + color + '">' + esc(tag.name) +
+    (removable ? '<button type="button" aria-label="移除個人標籤 ' + esc(tag.name) + '" data-action="remove-title-personal-tag" data-id="' + esc(tag.id) + '" data-title-id="' + esc(titleId) + '">×</button>' : '') + '</span>';
 }
 
 function renderSummary() {
@@ -381,6 +390,7 @@ function renderDetail(id) {
   const titleTags = (title.sharedTagIds || []).map(tagId => sharedTags.find(tag => tag.id === tagId) || { id: tagId, name: tagId });
   const preferredTagIds = new Set(profile().preferences.genres || []);
   const matchingPreferenceTags = titleTags.filter(tag => preferredTagIds.has(tag.id));
+  const personalTags = catalog.listTitlePersonalTags(identity(), title.id);
   const myTagRequests = getUser() ? catalog.listTitleTagRequests().filter(item => item.titleId === title.id && item.requester === getUser().email) : [];
   const titleReviewsMarkup = renderTitleReviews(title);
   const relatedTitles = title.seriesGroupId
@@ -396,6 +406,10 @@ function renderDetail(id) {
     (isAdmin() ? '<button class="btn btn-secondary btn-small" data-action="edit-title" data-id="' + esc(title.id) + '">編輯作品標籤</button>' : '<a class="btn btn-secondary btn-small" href="#/title-tag-request/' + encodeURIComponent(title.id) + '">＋ 建議補充標籤</a>') + '</div>' +
     (titleTags.length ? '<div class="chip-list">' + titleTags.map(tag => '<span class="tag">' + esc(tag.name) + '</span>').join("") + '</div>' : '<p class="small muted">這部作品目前尚未設定共用標籤。</p>') +
     (myTagRequests.length ? '<div class="title-tag-request-status"><p class="small muted">我的標籤建議</p>' + myTagRequests.map(request => '<div class="manager-row"><span><strong>' + esc((request.tagIds || []).map(tagId => sharedTags.find(tag => tag.id === tagId)?.name || tagId).join("、")) + '</strong><small>' + esc(request.reviewNote || "送出日期：" + localDate(request.createdAt)) + '</small></span><span class="status-pill ' + esc(request.status) + '">' + esc(statusName(request.status)) + '</span></div>').join("") + '</div>' : '') + '</section>' +
+    '<section class="title-personal-tags-section"><div class="section-heading-row"><h2>我的個人標籤</h2><span class="small muted">只有你看得到</span></div>' +
+    (personalTags.length ? '<div class="chip-list">' + personalTags.map(tag => renderTitlePersonalTag(tag, true, title.id)).join("") + '</div>' : '<p class="small muted">你還沒有為這部作品加上個人標籤。</p>') +
+    '<form id="title-personal-tag-form" class="inline-form"><input type="hidden" name="titleId" value="' + esc(title.id) + '"><label class="sr-only" for="new-title-personal-tag">新增個人標籤</label><input id="new-title-personal-tag" name="tagName" maxlength="20" placeholder="例如：想二刷、週末看" required><button class="btn btn-secondary btn-small" type="submit">＋ 新增個人標籤</button></form>' +
+    '<p class="field-hint">每個標籤僅屬於你的帳號，不會送交審核或加入作品共用分類。</p></section>' +
     '<section><h2>劇情簡介</h2><p>' + esc(title.synopsis) + '</p></section>' +
     '<section class="info-card"><h3>這部作品為什麼符合你</h3><p class="small muted">顯示此作品標籤與你偏好類型的交集。</p><div class="match-reasons">' + (matchingPreferenceTags.length ? matchingPreferenceTags.map(tag => '<span class="tag">' + esc(tag.name) + '</span>').join("") : '<span class="small muted">' + (preferredTagIds.size ? "此作品標籤與你目前選擇的偏好類型沒有交集。" : "你尚未設定偏好類型，暫無交集標籤。") + '</span>') + '</div><p class="small muted spacer-top">結局標籤僅描述整體感受，不透露具體情節。</p></section>' +
     '<section><h2>網路心得摘要</h2><p class="small muted">整理常見觀點，保留不同意見；可查看來源自行判斷。</p><div class="digest-grid">' +
@@ -838,6 +852,14 @@ app.addEventListener("click", async event => {
     notify("已移除個人標籤。");
     return render();
   }
+  if (action === "remove-title-personal-tag") {
+    try {
+      await catalog.removeTitlePersonalTag(identity(), target.dataset.titleId, id);
+      notify("已移除這個作品的個人標籤。");
+      render();
+    } catch (error) { notify(error.message || "移除個人標籤失敗。", true); }
+    return;
+  }
   if (action === "add-private-tag") {
     try {
       await catalog.addPrivateTag(identity(), document.querySelector("#new-private-tag")?.value);
@@ -975,6 +997,12 @@ app.addEventListener("submit", async event => {
       await catalog.submitTitleTagRequest(titleId, data.getAll("tagIds"));
       notify("作品標籤建議已送出，管理員審核後會更新作品頁。");
       return go("detail/" + encodeURIComponent(titleId));
+    }
+    if (formId === "title-personal-tag-form") {
+      const titleId = String(data.get("titleId") || "");
+      await catalog.addTitlePersonalTag(identity(), titleId, data.get("tagName"));
+      notify("個人標籤已加入這部作品。");
+      return render();
     }
     if (formId === "title-review-form") {
       const titleId = String(data.get("titleId") || "");

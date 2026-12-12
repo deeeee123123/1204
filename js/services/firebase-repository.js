@@ -15,7 +15,7 @@ import {
 import { defaultPreferences, mergeSeedCatalog } from "../data/mock-data.js?v=community-reviews-20261212";
 
 const clone = value => JSON.parse(JSON.stringify(value));
-const defaultProfile = () => ({ preferences: clone(defaultPreferences), interactions: {}, privateTags: [] });
+const defaultProfile = () => ({ preferences: clone(defaultPreferences), interactions: {}, privateTags: [], titlePersonalTags: {} });
 const clean = value => {
   if (Array.isArray(value)) return value.map(clean);
   if (value && typeof value === "object" && !(value instanceof Date)) {
@@ -94,7 +94,7 @@ export class FirebaseRepository {
 
     const profileRef = doc(this.firestore, "users", user.uid);
     const profileSnapshot = await getDoc(profileRef);
-    if (profileSnapshot.exists()) this.profiles.set(user.uid, profileSnapshot.data());
+    if (profileSnapshot.exists()) this.profiles.set(user.uid, { ...defaultProfile(), ...profileSnapshot.data(), titlePersonalTags: profileSnapshot.data().titlePersonalTags || {} });
     else {
       const profile = defaultProfile();
       await setDoc(profileRef, clean(profile));
@@ -187,12 +187,14 @@ export class FirebaseRepository {
 
   getProfile(identity) {
     const uid = this.requireActiveProfile(identity);
-    return clone(this.profiles.get(uid) || defaultProfile());
+    const profile = this.profiles.get(uid) || defaultProfile();
+    return { ...clone(defaultProfile()), ...clone(profile), titlePersonalTags: clone(profile.titlePersonalTags || {}) };
   }
   async saveProfile(identity, profile) {
     const uid = this.requireActiveProfile(identity);
-    await setDoc(doc(this.firestore, "users", uid), clean(profile));
-    this.profiles.set(uid, clone(profile));
+    const normalized = { ...defaultProfile(), ...profile, titlePersonalTags: profile.titlePersonalTags || {} };
+    await setDoc(doc(this.firestore, "users", uid), clean(normalized));
+    this.profiles.set(uid, clone(normalized));
   }
   requireActiveProfile(identity) {
     const uid = String(identity || "").replace(/^user:/, "");

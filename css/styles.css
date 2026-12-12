@@ -895,3 +895,59 @@ body {
 .login-required-card .brand-mark { display: grid; width: 54px; height: 54px; margin: 0 auto 18px; place-items: center; }
 .login-required-card h1 { margin: 0 0 12px; }
 .login-required-card .btn { margin-top: 10px; }
+
+.title-personal-tags-section {
+  padding-top: 15px;
+  border-top: 1px solid var(--line);
+}
+.title-personal-tags-section .section-heading-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 9px; }
+.title-personal-tags-section .section-heading-row h2 { margin: 0; }
+.title-personal-tags-section > p { margin: 0 0 9px; }
+.title-personal-tags-section .field-hint { margin: 7px 0 0; }
+.title-personal-tag-preview { display: grid; gap: 4px; margin: 0 0 10px; }
+.title-personal-tag-preview > small { color: #b7aaa0; font-size: 10px; }
+.title-personal-tag-preview .chip-list { gap: 5px; }
+.title-personal-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border: 1px solid transparent;
+  border-radius: 99px;
+  font-size: 11px;
+  line-height: 1.2;
+}
+.title-personal-tag--sage { color: #d9eddb; background: #294234; border-color: #476c50; }
+.title-personal-tag--amber { color: #f4dfb6; background: #493a24; border-color: #80633a; }
+.title-personal-tag--rose { color: #f2d4d7; background: #482c34; border-color: #754450; }
+.title-personal-tag--blue { color: #d2e5f1; background: #293d4c; border-color: #47687f; }
+.title-personal-tag--violet { color: #e2d9f2; background: #3b304b; border-color: #62517d; }
+.title-personal-tag--teal { color: #cde9e4; background: #263f3e; border-color: #416d68; }
+.title-personal-tag > button {
+  display: grid;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  place-items: center;
+  color: inherit;
+  background: rgba(0, 0, 0, .2);
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  line-height: 1;
+}
+.title-personal-tag > button:hover { background: rgba(0, 0, 0, .42); }
+.movie-card.tone-bright .title-personal-tag-preview > small { color: #68736b; }
+.movie-card.tone-bright .title-personal-tag--sage { color: #254a32; background: #d9ebd9; border-color: #a7c6a7; }
+.movie-card.tone-bright .title-personal-tag--amber { color: #684717; background: #f3e1bd; border-color: #d9bd87; }
+.movie-card.tone-bright .title-personal-tag--rose { color: #713d48; background: #f1d9dc; border-color: #d5aeb4; }
+.movie-card.tone-bright .title-personal-tag--blue { color: #31536c; background: #dbe9f1; border-color: #adc7d8; }
+.movie-card.tone-bright .title-personal-tag--violet { color: #514068; background: #e6def1; border-color: #c2b2d8; }
+.movie-card.tone-bright .title-personal-tag--teal { color: #285651; background: #d4ebe6; border-color: #a1cdc4; }
+
+@media (max-width: 600px) {
+  .title-personal-tags-section .section-heading-row { align-items: flex-start; }
+  .title-personal-tags-section .inline-form { flex-wrap: wrap; }
+  .title-personal-tags-section .inline-form input { flex-basis: 100%; }
+  .title-personal-tags-section .inline-form button { width: 100%; }
+}

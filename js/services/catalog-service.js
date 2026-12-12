@@ -77,6 +77,45 @@ export class CatalogService {
     return this.repository.saveProfile(identity, profile);
   }
 
+  listTitlePersonalTags(identity, titleId) {
+    return this.repository.getProfile(identity).titlePersonalTags?.[titleId] || [];
+  }
+
+  addTitlePersonalTag(identity, titleId, name) {
+    const user = this.auth.currentUser();
+    if (!user?.uid || String(identity || "").replace(/^user:/, "") !== user.uid) {
+      throw new Error("請先使用 Google 帳號登入後再新增個人標籤。");
+    }
+    const title = this.listTitles().find(item => item.id === titleId && item.status === "published");
+    if (!title) throw new Error("找不到已上架的作品。");
+    const normalized = String(name || "").trim();
+    if (!normalized || normalized.length > 20) throw new Error("個人標籤請輸入 1 至 20 個字。");
+    const profile = this.repository.getProfile(identity);
+    profile.titlePersonalTags ||= {};
+    const tags = profile.titlePersonalTags[titleId] || [];
+    if (tags.some(item => item.name.toLowerCase() === normalized.toLowerCase())) {
+      throw new Error("你已為這部作品新增相同的個人標籤。");
+    }
+    const palette = ["sage", "amber", "rose", "blue", "violet", "teal"];
+    const counts = palette.map(color => tags.filter(item => item.color === color).length);
+    const lowestCount = Math.min(...counts);
+    const color = palette[counts.findIndex(count => count === lowestCount)];
+    profile.titlePersonalTags[titleId] = [...tags, { id: "title-personal-" + crypto.randomUUID(), name: normalized, color }];
+    return this.repository.saveProfile(identity, profile);
+  }
+
+  removeTitlePersonalTag(identity, titleId, tagId) {
+    const user = this.auth.currentUser();
+    if (!user?.uid || String(identity || "").replace(/^user:/, "") !== user.uid) {
+      throw new Error("請先使用 Google 帳號登入後再管理個人標籤。");
+    }
+    const profile = this.repository.getProfile(identity);
+    profile.titlePersonalTags ||= {};
+    profile.titlePersonalTags[titleId] = (profile.titlePersonalTags[titleId] || []).filter(item => item.id !== tagId);
+    if (!profile.titlePersonalTags[titleId].length) delete profile.titlePersonalTags[titleId];
+    return this.repository.saveProfile(identity, profile);
+  }
+
   submitTagRequest(userEmail, name, description) {
     if (!userEmail) throw new Error("申請共用分類前，請先登入 Google 帳號。");
     if (this.auth.isAdmin?.(userEmail)) throw new Error("管理者帳號不需申請共用分類。");

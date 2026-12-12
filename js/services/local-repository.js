@@ -7,7 +7,7 @@ const clone = value => JSON.parse(JSON.stringify(value));
 const initialState = () => ({
   catalog: { titles: clone(seedTitles), sharedTags: clone(sharedTags), platforms: clone(platforms) },
   profiles: {
-    guest: { preferences: clone(defaultPreferences), interactions: {}, privateTags: [] },
+    guest: { preferences: clone(defaultPreferences), interactions: {}, privateTags: [], titlePersonalTags: {} },
     users: {}
   },
   adminEmails: [ownerEmail],
@@ -68,10 +68,20 @@ export class LocalRepository {
 
   getProfile(identity = "guest") {
     const state = this.readState();
-    if (identity === "guest") return state.profiles.guest;
+    if (identity === "guest") {
+      if (!state.profiles.guest.titlePersonalTags) {
+        state.profiles.guest.titlePersonalTags = {};
+        this.writeState(state);
+      }
+      return state.profiles.guest;
+    }
     const key = identity.replace(/^user:/, "").toLowerCase();
     if (!state.profiles.users[key]) {
-      state.profiles.users[key] = { preferences: clone(defaultPreferences), interactions: {}, privateTags: [] };
+      state.profiles.users[key] = { preferences: clone(defaultPreferences), interactions: {}, privateTags: [], titlePersonalTags: {} };
+      this.writeState(state);
+    }
+    if (!state.profiles.users[key].titlePersonalTags) {
+      state.profiles.users[key].titlePersonalTags = {};
       this.writeState(state);
     }
     return state.profiles.users[key];
@@ -79,8 +89,10 @@ export class LocalRepository {
 
   saveProfile(identity, profile) {
     return this.update(state => {
-      if (identity === "guest") state.profiles.guest = profile;
-      else state.profiles.users[identity.replace(/^user:/, "").toLowerCase()] = profile;
+      const normalized = { preferences: clone(defaultPreferences), interactions: {}, privateTags: [], titlePersonalTags: {}, ...profile };
+      normalized.titlePersonalTags ||= {};
+      if (identity === "guest") state.profiles.guest = normalized;
+      else state.profiles.users[identity.replace(/^user:/, "").toLowerCase()] = normalized;
     });
   }
 
