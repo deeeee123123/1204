@@ -49,6 +49,7 @@ export class CatalogService {
   getProfile(identity) { return this.repository.getProfile(identity); }
   saveProfile(identity, profile) { return this.repository.saveProfile(identity, profile); }
   listTagRequests() { return this.repository.getTagRequests(); }
+  listTitleTagRequests() { return this.repository.getTitleTagRequests(); }
   listTitleRequests() { return this.repository.getTitleRequests(); }
   listReports() { return this.repository.getReports(); }
   listAdmins() { return this.repository.getAdminEmails(); }
@@ -85,6 +86,36 @@ export class CatalogService {
       requester: userEmail.toLowerCase(),
       name: normalized,
       description: String(description || "").trim(),
+      status: "pending",
+      createdAt: new Date().toISOString(),
+      reviewer: null,
+      reviewNote: ""
+    });
+  }
+
+  submitTitleTagRequest(titleId, tagIds) {
+    const user = this.auth.currentUser();
+    if (!user?.email) throw new Error("建議作品標籤前，請先登入 Google 帳號。");
+    if (this.auth.isAdmin?.(user.email)) throw new Error("管理者帳號不需提交作品標籤建議。");
+    const catalog = this.repository.getCatalog();
+    const title = catalog.titles.find(item => item.id === titleId && item.status === "published");
+    if (!title) throw new Error("找不到可提出標籤建議的上架作品。");
+    const selected = [...new Set(Array.isArray(tagIds) ? tagIds.map(value => String(value)) : [])];
+    if (!selected.length || selected.length > 9) throw new Error("請選擇 1 至 9 個標籤。");
+    const activeTags = catalog.sharedTags.filter(tag => tag.status !== "archived");
+    if (selected.some(id => !activeTags.some(tag => tag.id === id))) throw new Error("部分標籤已停用或不存在，請重新選擇。");
+    const alreadyAssigned = new Set(title.sharedTagIds || []);
+    if (selected.some(id => alreadyAssigned.has(id))) throw new Error("部分標籤已套用在這部作品上。");
+    const pendingIds = new Set(this.repository.getTitleTagRequests()
+      .filter(item => item.titleId === titleId && item.requester === user.email.toLowerCase() && item.status === "pending")
+      .flatMap(item => item.tagIds || []));
+    if (selected.some(id => pendingIds.has(id))) throw new Error("部分標籤已有待審申請，請勿重複提交。");
+    return this.repository.addTitleTagRequest({
+      id: "title-tag-request-" + crypto.randomUUID(),
+      titleId,
+      titleName: title.title,
+      tagIds: selected,
+      requester: user.email.toLowerCase(),
       status: "pending",
       createdAt: new Date().toISOString(),
       reviewer: null,
@@ -205,6 +236,33 @@ export class CatalogService {
       ? this.repository.saveReviewedTagRequest(item, catalog)
       : Promise.all([this.repository.updateTagRequest(item), catalog ? this.repository.saveCatalog(catalog) : Promise.resolve()]);
     return Promise.resolve(save).then(() => this.audit(reviewer.email, "分類申請" + (decision === "approved" ? "核准" : "退回"), "tagRequest", requestId));
+  }
+
+  reviewTitleTagRequest(requestId, decision, note = "") {
+    const reviewer = this.requireAdmin();
+    if (!["approved", "rejected"].includes(decision)) throw new Error("審核狀態無效。");
+    const requests = this.repository.getTitleTagRequests();
+    const item = requests.find(request => request.id === requestId);
+    if (!item || item.status !== "pending") throw new Error("找不到待審核的作品標籤申請。");
+    item.status = decision;
+    item.reviewer = reviewer.email;
+    item.reviewNote = String(note || "").trim();
+    item.reviewedAt = new Date().toISOString();
+    let catalog = null;
+    if (decision === "approved") {
+      catalog = this.repository.getCatalog();
+      const title = catalog.titles.find(entry => entry.id === item.titleId && entry.status === "published");
+      if (!title) throw new Error("作品已不存在或已下架，無法核准這筆標籤申請。");
+      const activeTagIds = new Set(catalog.sharedTags.filter(tag => tag.status !== "archived").map(tag => tag.id));
+      const approvedTagIds = [...new Set(item.tagIds || [])].filter(id => activeTagIds.has(id));
+      if (!approvedTagIds.length) throw new Error("申請中的標籤已停用或不存在，請退回申請。");
+      title.sharedTagIds = [...new Set([...(title.sharedTagIds || []), ...approvedTagIds])];
+      title.updatedAt = new Date().toISOString();
+    }
+    const save = this.repository.saveReviewedTitleTagRequest
+      ? this.repository.saveReviewedTitleTagRequest(item, catalog)
+      : Promise.all([this.repository.updateTitleTagRequest(item), catalog ? this.repository.saveCatalog(catalog) : Promise.resolve()]);
+    return Promise.resolve(save).then(() => this.audit(reviewer.email, "作品標籤申請" + (decision === "approved" ? "核准" : "退回"), "titleTagRequest", requestId));
   }
 
   saveTitle(titleInput) {

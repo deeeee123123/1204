@@ -12,6 +12,7 @@ const initialState = () => ({
   },
   adminEmails: [ownerEmail],
   tagRequests: [],
+  titleTagRequests: [],
   titleRequests: [],
   reports: [],
   auditLog: [],
@@ -105,6 +106,16 @@ export class LocalRepository {
   saveReviewedTagRequest(item, catalog) {
     this.updateTagRequest(item);
     if (catalog) this.saveCatalog(catalog);
+  }
+  getTitleTagRequests() { return this.readState().titleTagRequests; }
+  saveTitleTagRequests(items) { return this.update(state => { state.titleTagRequests = items; }); }
+  addTitleTagRequest(item) { return this.saveTitleTagRequests([item, ...this.getTitleTagRequests()]); }
+  updateTitleTagRequest(item) { return this.saveTitleTagRequests(this.getTitleTagRequests().map(existing => existing.id === item.id ? item : existing)); }
+  saveReviewedTitleTagRequest(item, catalog) {
+    return this.update(state => {
+      state.titleTagRequests = state.titleTagRequests.map(existing => existing.id === item.id ? item : existing);
+      if (catalog) state.catalog = catalog;
+    });
   }
   getTitleRequests() { return this.readState().titleRequests; }
   saveTitleRequests(items) { return this.update(state => { state.titleRequests = items; }); }

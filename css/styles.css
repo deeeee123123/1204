@@ -343,6 +343,10 @@ h3 { margin-bottom: 6px; font-size: 17px; line-height: 1.4; }
 .detail-main { display: grid; gap: 19px; }
 .detail-title { margin: 0; font-size: clamp(28px, 3vw, 39px); }
 .detail-meta { margin-bottom: 3px; color: var(--muted); font-size: 12px; }
+.title-tags-section .section-heading-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.title-tags-section .section-heading-row h2 { margin: 0; }
+.title-tag-request-status { display: grid; gap: 7px; margin-top: 12px; }
+.title-tag-request-status > p { margin: 0; }
 .match-reasons { display: flex; flex-wrap: wrap; gap: 7px; }
 .digest-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .digest-card { padding: 15px; border-radius: 14px; }
@@ -516,6 +520,7 @@ h3 { margin-bottom: 6px; font-size: 17px; line-height: 1.4; }
   .poster { aspect-ratio: 1.15; min-height: 205px; }
   .movie-description { min-height: auto; }
   .detail-topline { margin-bottom: 10px; }
+  .title-tags-section .section-heading-row { align-items: flex-start; flex-direction: column; }
   .detail-layout { grid-template-columns: 1fr; gap: 15px; }
   .detail-poster { min-height: 0; aspect-ratio: 1.15; }
   .detail-poster .poster-copy h3 { font-size: 26px; }

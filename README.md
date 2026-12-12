@@ -22,6 +22,7 @@
 - `users/{uid}`：登入者的偏好、收藏、回饋及個人標籤。
 - `admins/{uid}`、`adminInvites/{email}`：管理者角色和擁有者的邀請名單。
 - `tagRequests/{requestId}`：共用分類申請。
+- `titleTagRequests/{requestId}`：使用者針對單一作品提出的共用標籤建議，由管理員審核；核准時會一併更新作品目錄。
 - `reports/{reportId}`：作品資料回報。
 - `auditLog/{entryId}`：管理操作紀錄。
 

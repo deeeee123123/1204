@@ -28,6 +28,7 @@ export class FirebaseRepository {
     this.catalog = guestRepository.getCatalog();
     this.profiles = new Map();
     this.tagRequests = [];
+    this.titleTagRequests = [];
     this.titleRequests = [];
     this.reports = [];
     this.auditLog = [];
@@ -76,6 +77,7 @@ export class FirebaseRepository {
     this.adminEmails = [];
     this.adminInvites = [];
     this.tagRequests = [];
+    this.titleTagRequests = [];
     this.titleRequests = [];
     this.reports = [];
     this.auditLog = [];
@@ -143,22 +145,26 @@ export class FirebaseRepository {
         this.adminEmails = [...new Set([this.activeEmail, ...this.adminInvites.map(item => item.email).filter(Boolean)])];
         this.adminAccounts = rows(adminAccounts);
       }
-      const [requests, titleRequests, reports, audit] = await Promise.all([
+      const [requests, titleTagRequests, titleRequests, reports, audit] = await Promise.all([
         getDocs(collection(this.firestore, "tagRequests")),
+        getDocs(collection(this.firestore, "titleTagRequests")),
         getDocs(collection(this.firestore, "titleRequests")),
         getDocs(collection(this.firestore, "reports")),
         getDocs(collection(this.firestore, "auditLog"))
       ]);
       this.tagRequests = rows(requests);
+      this.titleTagRequests = rows(titleTagRequests);
       this.titleRequests = rows(titleRequests);
       this.reports = rows(reports);
       this.auditLog = rows(audit).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 100);
     } else {
-      const [ownRequests, ownTitleRequests] = await Promise.all([
+      const [ownRequests, ownTitleTagRequests, ownTitleRequests] = await Promise.all([
         getDocs(query(collection(this.firestore, "tagRequests"), where("requester", "==", this.activeEmail))),
+        getDocs(query(collection(this.firestore, "titleTagRequests"), where("requester", "==", this.activeEmail))),
         getDocs(query(collection(this.firestore, "titleRequests"), where("requester", "==", this.activeEmail)))
       ]);
       this.tagRequests = rows(ownRequests);
+      this.titleTagRequests = rows(ownTitleTagRequests);
       this.titleRequests = rows(ownTitleRequests);
     }
     this.connectionError = null;
@@ -227,6 +233,26 @@ export class FirebaseRepository {
     if (catalog) batch.set(doc(this.firestore, "catalog", "current"), clean(catalog));
     await batch.commit();
     this.tagRequests = this.tagRequests.map(existing => existing.id === item.id ? clone(item) : existing);
+    if (catalog) {
+      this.catalog = clone(catalog);
+      this.catalogExists = true;
+    }
+  }
+  getTitleTagRequests() { return clone(this.titleTagRequests); }
+  async addTitleTagRequest(item) {
+    await setDoc(doc(this.firestore, "titleTagRequests", item.id), clean(item));
+    this.titleTagRequests.unshift(clone(item));
+  }
+  async updateTitleTagRequest(item) {
+    await setDoc(doc(this.firestore, "titleTagRequests", item.id), clean(item));
+    this.titleTagRequests = this.titleTagRequests.map(existing => existing.id === item.id ? clone(item) : existing);
+  }
+  async saveReviewedTitleTagRequest(item, catalog) {
+    const batch = writeBatch(this.firestore);
+    batch.set(doc(this.firestore, "titleTagRequests", item.id), clean(item));
+    if (catalog) batch.set(doc(this.firestore, "catalog", "current"), clean(catalog));
+    await batch.commit();
+    this.titleTagRequests = this.titleTagRequests.map(existing => existing.id === item.id ? clone(item) : existing);
     if (catalog) {
       this.catalog = clone(catalog);
       this.catalogExists = true;

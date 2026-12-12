@@ -87,6 +87,34 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /titleTagRequests/{requestId} {
+      allow create: if signedIn()
+        && !isAdmin()
+        && request.resource.data.keys().hasOnly([
+          'id', 'titleId', 'titleName', 'tagIds', 'requester', 'status',
+          'createdAt', 'reviewer', 'reviewNote'
+        ])
+        && request.resource.data.id == requestId
+        && request.resource.data.titleId is string
+        && request.resource.data.titleId.size() > 0
+        && request.resource.data.titleId.size() <= 128
+        && request.resource.data.titleName is string
+        && request.resource.data.titleName.size() > 0
+        && request.resource.data.titleName.size() <= 100
+        && request.resource.data.tagIds is list
+        && request.resource.data.tagIds.size() > 0
+        && request.resource.data.tagIds.size() <= 9
+        && request.resource.data.requester == request.auth.token.email
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt is string
+        && request.resource.data.reviewer == null
+        && request.resource.data.reviewNote == '';
+      allow get, list: if isAdmin()
+        || (signedIn() && resource.data.requester == request.auth.token.email);
+      allow update: if isAdmin() && request.resource.data.id == requestId;
+      allow delete: if false;
+    }
+
     match /titleRequests/{requestId} {
       allow create: if signedIn()
         && !isAdmin()
