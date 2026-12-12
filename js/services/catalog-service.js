@@ -52,6 +52,11 @@ export class CatalogService {
   listTitleTagRequests() { return this.repository.getTitleTagRequests(); }
   listTitleReviews(titleId) { return this.repository.getTitleReviews(titleId); }
   loadTitleReviews(titleId) { return this.repository.loadTitleReviews(titleId); }
+  loadTitleReviewsForTitles(titleIds) {
+    return this.repository.loadTitleReviewsForTitles
+      ? this.repository.loadTitleReviewsForTitles(titleIds)
+      : Promise.all(titleIds.map(titleId => this.repository.loadTitleReviews(titleId)));
+  }
   listTitleRequests() { return this.repository.getTitleRequests(); }
   listReports() { return this.repository.getReports(); }
   listAdmins() { return this.repository.getAdminEmails(); }

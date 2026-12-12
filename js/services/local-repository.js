@@ -130,6 +130,9 @@ export class LocalRepository {
   }
   getTitleReviews(titleId) { return this.readState().titleReviews.filter(item => item.titleId === titleId).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))); }
   loadTitleReviews(titleId) { return Promise.resolve(this.getTitleReviews(titleId)); }
+  loadTitleReviewsForTitles(titleIds) {
+    return Promise.resolve(Object.fromEntries([...new Set(titleIds)].map(titleId => [titleId, this.getTitleReviews(titleId)])));
+  }
   addTitleReview(item) { return this.update(state => { state.titleReviews = [item, ...state.titleReviews.filter(existing => existing.id !== item.id)]; }); }
   updateTitleReview(item) { return this.update(state => { state.titleReviews = state.titleReviews.map(existing => existing.id === item.id ? item : existing); }); }
   toggleTitleReviewLike(titleId, reviewId, uid, currentlyLiked) {

@@ -312,6 +312,18 @@ h3 { margin-bottom: 6px; font-size: 17px; line-height: 1.4; }
 .digest-preview { margin: auto 0 12px; padding-top: 10px; border-top: 1px solid #303a3c; }
 .digest-preview small { display: block; margin-bottom: 4px; color: #9ba8a3; font-size: 10px; }
 .digest-preview p { margin: 0; color: #d6d8d2; font-size: 11px; }
+.preview-review-average { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px; margin-bottom: 7px; }
+.preview-review-average > span { display: inline-flex; align-items: baseline; gap: 3px; color: #e4c98f; font-size: 11px; }
+.preview-review-average strong { font-size: 14px; }
+.preview-review-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.preview-review-heading small { margin: 0 0 4px; }
+.featured-review-likes { color: #e4c98f; font-size: 10px; white-space: nowrap; }
+.review-preview-locked, .review-preview-error, .review-preview-loading, .review-preview-empty { color: #b6c0ba; font-size: 11px; }
+.detail-community-rating { display: flex; align-items: baseline; flex-wrap: wrap; gap: 9px; margin-top: 11px; }
+.detail-community-rating > span { color: var(--muted); font-size: 12px; }
+.detail-community-rating .review-average { display: inline-flex; align-items: baseline; gap: 6px; padding: 5px 10px; }
+.detail-community-rating .review-average strong { font-size: 17px; }
+.detail-community-rating .review-average small { font-size: 10px; }
 .availability-preview { padding: 10px 0; border-top: 1px solid #303a3c; }
 .availability-preview strong { display: block; color: #edf0eb; font-size: 12px; }
 .availability-preview span { color: #93c1a5; font-size: 11px; }
@@ -638,6 +650,10 @@ h3 { margin-bottom: 6px; font-size: 17px; line-height: 1.4; }
 .movie-card.tone-bright .digest-preview { border-top-color: #d4c9b4; }
 .movie-card.tone-bright .digest-preview small { color: #718075; }
 .movie-card.tone-bright .digest-preview p { color: #38473d; }
+.movie-card.tone-bright .preview-review-average > span { color: #725a35; }
+.movie-card.tone-bright .featured-review-likes { color: #855b30; }
+.movie-card.tone-bright .review-preview-locked, .movie-card.tone-bright .review-preview-error,
+.movie-card.tone-bright .review-preview-loading, .movie-card.tone-bright .review-preview-empty { color: #68776d; }
 .movie-card.tone-bright .availability-preview { border-top-color: #d4c9b4; }
 .movie-card.tone-bright .availability-preview strong { color: #304136; }
 .movie-card.tone-bright .availability-preview span { color: #326d4c; }

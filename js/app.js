@@ -1,9 +1,9 @@
-import { accessTypeLabels, endingOptions, hardExclusionOptions } from "./data/mock-data.js?v=community-reviews-20261212";
+import { accessTypeLabels, endingOptions, hardExclusionOptions } from "./data/mock-data.js?v=review-preview-20261212";
 import { firebaseAuth, googleProvider, firestore } from "./firebase/firebase-client.js";
 import { FirebaseAuthService } from "./services/firebase-auth-service.js?v=auth-account-picker-20261212";
-import { FirebaseRepository } from "./services/firebase-repository.js?v=community-reviews-20261212";
-import { CatalogService } from "./services/catalog-service.js?v=community-reviews-20261212";
-import { LocalRepository } from "./services/local-repository.js?v=community-reviews-20261212";
+import { FirebaseRepository } from "./services/firebase-repository.js?v=review-preview-20261212";
+import { CatalogService } from "./services/catalog-service.js?v=review-preview-20261212";
+import { LocalRepository } from "./services/local-repository.js?v=review-preview-20261212";
 import { getRecommendations } from "./services/recommendation-engine.js?v=minimum-three-matches";
 
 const app = document.querySelector("#app");
@@ -38,7 +38,8 @@ const state = {
   toastTimer: null,
   loadedTitleReviews: new Set(),
   loadingTitleReviews: new Set(),
-  titleReviewLoadErrors: new Map()
+  titleReviewLoadErrors: new Map(),
+  featuredTitleReviewCache: new Map()
 };
 
 const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({
@@ -136,6 +137,71 @@ function renderWelcome() {
     '<div class="result-grid">' + preview + '</div></section></main>';
 }
 
+function ensureTitleReviewsLoaded(titleIds) {
+  const ids = [...new Set(titleIds)].filter(titleId => titleId &&
+    !state.loadedTitleReviews.has(titleId) &&
+    !state.loadingTitleReviews.has(titleId) &&
+    !state.titleReviewLoadErrors.has(titleId));
+  if (!ids.length || !getUser()) return;
+  ids.forEach(titleId => state.loadingTitleReviews.add(titleId));
+  void catalog.loadTitleReviewsForTitles(ids)
+    .then(() => {
+      ids.forEach(titleId => {
+        state.loadingTitleReviews.delete(titleId);
+        state.loadedTitleReviews.add(titleId);
+      });
+      render();
+    })
+    .catch(error => {
+      ids.forEach(titleId => {
+        state.loadingTitleReviews.delete(titleId);
+        state.titleReviewLoadErrors.set(titleId, error);
+      });
+      render();
+    });
+}
+
+function getTitleReviewAverage(titleId) {
+  if (!getUser()) return '<span class="review-preview-locked">登入後查看使用者評分</span>';
+  if (state.titleReviewLoadErrors.has(titleId)) return '<span class="review-preview-error">評分暫時無法載入</span>';
+  if (!state.loadedTitleReviews.has(titleId)) return '<span class="review-preview-loading">正在載入評分…</span>';
+  const reviews = catalog.listTitleReviews(titleId);
+  if (!reviews.length) return '<span class="review-preview-empty">尚未有使用者評分</span>';
+  const average = reviews.reduce((total, item) => total + Number(item.rating || 0), 0) / reviews.length;
+  return '<strong>' + average.toFixed(1) + '</strong><span>/ 10 · ' + reviews.length + ' 則評分</span>';
+}
+
+function getFeaturedTitleReview(titleId, reviews) {
+  if (!reviews.length) return null;
+  const signature = JSON.stringify(reviews.map(review => [review.id, (review.likedBy || []).length, review.updatedAt || "", review.body || ""]).sort((a, b) => a[0].localeCompare(b[0])));
+  const cached = state.featuredTitleReviewCache.get(titleId);
+  if (cached?.signature === signature) return cached.review;
+  const topLikes = Math.max(...reviews.map(review => (review.likedBy || []).length));
+  const tied = reviews.filter(review => (review.likedBy || []).length === topLikes);
+  const selected = tied[Math.floor(Math.random() * tied.length)];
+  state.featuredTitleReviewCache.set(titleId, { signature, review: selected });
+  return selected;
+}
+
+function renderReviewPreview(titleId) {
+  const loaded = state.loadedTitleReviews.has(titleId);
+  const reviews = loaded ? catalog.listTitleReviews(titleId) : [];
+  const featured = loaded ? getFeaturedTitleReview(titleId, reviews) : null;
+  let summary;
+  let likes = "";
+  if (!getUser()) summary = "登入後查看使用者心得。";
+  else if (state.titleReviewLoadErrors.has(titleId)) summary = "心得暫時無法載入。";
+  else if (!loaded) summary = "正在載入心得…";
+  else if (!featured) summary = "尚未有使用者評分";
+  else {
+    const characters = [...String(featured.body || "").trim()];
+    summary = characters.length > 20 ? characters.slice(0, 20).join("") + "......" : characters.join("");
+    likes = '<span class="featured-review-likes">♡ ' + (featured.likedBy || []).length + '</span>';
+  }
+  return '<div class="digest-preview"><div class="preview-review-average"><small>使用者評分平均</small><span>' + getTitleReviewAverage(titleId) + '</span></div>' +
+    '<div class="preview-review-heading"><small>觀眾心得摘要 · 最高讚</small>' + likes + '</div><p>' + esc(summary) + '</p></div>';
+}
+
 function renderMovieCard(title, context = {}) {
   const sharedTags = Array.isArray(context?.sharedTags) ? context.sharedTags : catalog.listSharedTags();
   const platforms = Array.isArray(context?.platforms) ? context.platforms : catalog.listPlatforms();
@@ -143,12 +209,12 @@ function renderMovieCard(title, context = {}) {
   const interaction = p.interactions?.[title.id] || {};
   const availability = (title.availability || []).find(item => item.status === "confirmed");
   const provider = availability ? (platforms.find(item => item.id === availability.providerId)?.name || "其他平台") : "觀看資料待確認";
-  return '<article class="card movie-card ' + workMoodClass(title) + '">' + poster(title, "", sharedTags) +
+  return '<article class="card movie-card ' + workMoodClass(title) + '" data-title-id="' + esc(title.id) + '">' + poster(title, "", sharedTags) +
     '<div class="movie-card-body"><p class="movie-meta">' + titleTypeName(title) + " · " + esc(title.releaseYear) + " · " + esc(formatLength(title)) + '</p>' +
     '<h3 class="movie-title">' + esc(title.title) + '</h3>' +
     '<div class="reason-list">' + (title.reasons || []).map(reason => '<span class="tag">' + esc(reason) + '</span>').join("") + '</div>' +
     '<p class="movie-description">' + esc(title.synopsis) + '</p>' +
-    '<div class="digest-preview"><small>觀眾心得摘要</small><p>' + esc(title.positiveSummary || "資料待整理。") + '</p></div>' +
+    renderReviewPreview(title.id) +
     '<div class="availability-preview"><strong>' + esc(provider) + " · 示意" + '</strong><span class="' + (availability?.accessType === "rent" ? "rent" : "") + '">' + esc(availability ? accessTypeLabels[availability.accessType] : "狀態待確認") + '</span></div>' +
     '<div class="movie-actions"><a class="btn btn-primary btn-small" href="#/detail/' + encodeURIComponent(title.id) + '">查看作品</a>' +
     '<button class="btn btn-secondary btn-small" data-action="toggle-favorite" data-id="' + esc(title.id) + '">' + (interaction.favorite ? "已收藏" : "+ 收藏") + '</button></div>' +
@@ -297,6 +363,7 @@ function renderDetail(id) {
   return '<main class="page-content"><div class="detail-topline"><a class="text-link" href="#/recommendations">← 回到推薦結果</a><button class="btn btn-secondary btn-small" data-action="report-title" data-id="' + esc(title.id) + '">回報資料錯誤</button></div>' +
     '<div class="detail-layout"><div class="poster detail-poster ' + workMoodClass(title) + '"><div class="poster-art ' + esc(title.art || "tide") + '"></div><span class="poster-type">' + titleTypeName(title) + ' · ' + esc(title.releaseYear) + '</span><div class="poster-copy"><h3>' + esc(title.title) + '</h3><small>' + esc(title.originalTitle || "") + '</small></div></div>' +
     '<section class="detail-main"><div><p class="detail-meta">' + titleTypeName(title) + ' · ' + esc(title.releaseYear) + ' · ' + esc(formatLength(title)) + '</p><h1 class="detail-title">' + esc(title.title) + '</h1>' +
+    '<div class="detail-community-rating"><span>使用者評分平均</span><div class="review-average">' + getTitleReviewAverage(title.id) + '</div></div>' +
     '</div><section class="title-tags-section"><div class="section-heading-row"><h2>此作品的所有標籤</h2>' +
     (isAdmin() ? '<button class="btn btn-secondary btn-small" data-action="edit-title" data-id="' + esc(title.id) + '">編輯作品標籤</button>' : '<a class="btn btn-secondary btn-small" href="#/title-tag-request/' + encodeURIComponent(title.id) + '">＋ 建議補充標籤</a>') + '</div>' +
     (titleTags.length ? '<div class="chip-list">' + titleTags.map(tag => '<span class="tag">' + esc(tag.name) + '</span>').join("") + '</div>' : '<p class="small muted">這部作品目前尚未設定共用標籤。</p>') +
@@ -327,18 +394,7 @@ function renderTitleReviews(title) {
     return '<section class="community-reviews"><div class="review-section-heading"><div><p class="eyebrow">COMMUNITY REVIEWS</p><h2>使用者評分與心得</h2></div></div>' +
       '<div class="empty-state review-empty"><p>登入後可查看其他帳號的評分與心得。</p><button class="btn btn-primary btn-small" data-action="open-login">登入查看心得</button></div></section>';
   }
-  if (!state.loadedTitleReviews.has(titleId) && !state.loadingTitleReviews.has(titleId) && !state.titleReviewLoadErrors.has(titleId)) {
-    state.loadingTitleReviews.add(titleId);
-    void catalog.loadTitleReviews(titleId).then(() => {
-      state.loadingTitleReviews.delete(titleId);
-      state.loadedTitleReviews.add(titleId);
-      render();
-    }).catch(error => {
-      state.loadingTitleReviews.delete(titleId);
-      state.titleReviewLoadErrors.set(titleId, error);
-      render();
-    });
-  }
+  ensureTitleReviewsLoaded([titleId]);
 
   const loaded = state.loadedTitleReviews.has(titleId);
   const reviews = loaded ? catalog.listTitleReviews(titleId) : [];
@@ -378,7 +434,7 @@ function renderTitleReviews(title) {
     : loadError
       ? '<div class="empty-state review-empty"><p>心得暫時無法載入。</p><button class="btn btn-secondary btn-small" data-action="retry-title-reviews" data-id="' + esc(titleId) + '">重新載入</button></div>'
       : '<p class="small muted">正在載入作品心得…</p>';
-  return '<section class="community-reviews"><div class="review-section-heading"><div><p class="eyebrow">COMMUNITY REVIEWS</p><h2>使用者評分與心得</h2></div><div class="review-average"><strong>' + (average || "—") + '</strong><span>' + (average ? "/ 10" : "尚無評分") + '</span><small>' + reviews.length + ' 則心得</small></div></div>' +
+  return '<section class="community-reviews"><div class="review-section-heading"><div><p class="eyebrow">COMMUNITY REVIEWS</p><h2>使用者評分與心得</h2></div><div class="review-average"><strong>' + (average || "—") + '</strong><span>' + (average ? "/ 10" : "尚未有使用者評分") + '</span><small>' + reviews.length + ' 則心得</small></div></div>' +
     '<div class="panel review-composer">' + form + '</div>' + list + '</section>';
 }
 
@@ -643,6 +699,7 @@ function renderLoginModal() {
 function render() {
   try {
     app.innerHTML = '<div class="app-shell">' + renderHeader() + renderDemoBanner() + renderRoute() + renderFooter() + '</div>' + renderLoginModal();
+    ensureTitleReviewsLoaded([...app.querySelectorAll(".movie-card[data-title-id]")].map(card => card.dataset.titleId));
   } catch (error) {
     console.error("幕選頁面渲染失敗", error);
     app.innerHTML = '<main class="page-content"><section class="panel"><h1>頁面載入遇到問題</h1><p class="small muted">請重新整理頁面再試一次；如果問題持續，請回報給管理者。</p><a class="btn btn-secondary" href="#/welcome">回到首頁</a></section></main>';
@@ -708,6 +765,7 @@ app.addEventListener("click", async event => {
   if (action === "retry-title-reviews") {
     state.titleReviewLoadErrors.delete(id);
     state.loadedTitleReviews.delete(id);
+    state.featuredTitleReviewCache.delete(id);
     return render();
   }
   if (action === "toggle-title-review-like") {

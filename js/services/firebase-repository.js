@@ -290,6 +290,20 @@ export class FirebaseRepository {
     this.titleReviews.set(titleId, items);
     return clone(items);
   }
+  async loadTitleReviewsForTitles(titleIds) {
+    const ids = [...new Set(titleIds)].filter(Boolean);
+    const missingIds = ids.filter(titleId => !this.titleReviews.has(titleId));
+    for (let offset = 0; offset < missingIds.length; offset += 30) {
+      const batchIds = missingIds.slice(offset, offset + 30);
+      const snapshot = await getDocs(query(collection(this.firestore, "titleReviews"), where("titleId", "in", batchIds)));
+      const grouped = new Map(batchIds.map(titleId => [titleId, []]));
+      for (const item of rows(snapshot)) grouped.get(item.titleId)?.push(item);
+      for (const [titleId, items] of grouped) {
+        this.titleReviews.set(titleId, items.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))));
+      }
+    }
+    return Object.fromEntries(ids.map(titleId => [titleId, this.getTitleReviews(titleId)]));
+  }
   async addTitleReview(item) {
     await setDoc(doc(this.firestore, "titleReviews", item.id), clean(item));
     const items = this.titleReviews.get(item.titleId) || [];
