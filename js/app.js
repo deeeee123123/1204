@@ -1,9 +1,9 @@
-import { accessTypeLabels, endingOptions, hardExclusionOptions } from "./data/mock-data.js?v=catalog-78-lgbtq";
+import { accessTypeLabels, endingOptions, hardExclusionOptions } from "./data/mock-data.js?v=title-requests-series-20261212";
 import { firebaseAuth, googleProvider, firestore } from "./firebase/firebase-client.js";
 import { FirebaseAuthService } from "./services/firebase-auth-service.js";
-import { FirebaseRepository } from "./services/firebase-repository.js?v=startup-fallback-20261212";
-import { CatalogService } from "./services/catalog-service.js";
-import { LocalRepository } from "./services/local-repository.js?v=catalog-78-lgbtq";
+import { FirebaseRepository } from "./services/firebase-repository.js?v=title-requests-series-20261212";
+import { CatalogService } from "./services/catalog-service.js?v=title-requests-series-20261212";
+import { LocalRepository } from "./services/local-repository.js?v=title-requests-series-20261212";
 import { getRecommendations } from "./services/recommendation-engine.js?v=minimum-three-matches";
 
 const app = document.querySelector("#app");
@@ -226,7 +226,7 @@ function renderCatalog() {
     '<a class="catalog-filter' + (selectedCategory === "all" ? " is-active" : "") + '" href="' + catalogUrl("all", query) + '"' + (selectedCategory === "all" ? ' aria-current="true"' : "") + '>全部 <span>' + publishedTitles.length + '</span></a>',
     ...availableTags.map(item => '<a class="catalog-filter' + (selectedCategory === item.id ? " is-active" : "") + '" href="' + catalogUrl(item.id, query) + '"' + (selectedCategory === item.id ? ' aria-current="true"' : "") + '>' + esc(item.name) + ' <span>' + categoryCount(item.id) + '</span></a>')
   ].join("");
-  return '<main class="page-content"><div class="page-heading"><p class="eyebrow">THE LIBRARY</p><h1>作品一覽</h1><p class="lead">瀏覽完整作品目錄，依分類挑選下一部想認識的故事。</p></div>' +
+  return '<main class="page-content"><div class="page-heading page-heading-row"><div><p class="eyebrow">THE LIBRARY</p><h1>作品一覽</h1><p class="lead">瀏覽完整作品目錄，依分類挑選下一部想認識的故事。</p></div><a class="btn btn-secondary btn-small" href="#/title-request">＋ 申請新增作品</a></div>' +
     '<section class="catalog-tools"><form id="catalog-search-form" class="catalog-search" role="search"><label class="sr-only" for="catalog-query">搜尋作品</label><span class="home-search-icon" aria-hidden="true">⌕</span><input id="catalog-query" name="query" type="search" maxlength="80" value="' + esc(query) + '" placeholder="搜尋作品名稱、類型或劇情" autocomplete="off"><button class="btn btn-primary" type="submit">搜尋作品</button>' +
     (query ? '<a class="btn btn-quiet" href="' + catalogUrl(selectedCategory, "") + '">清除搜尋</a>' : "") + '</form>' +
     '<nav class="catalog-filters" aria-label="依作品分類篩選">' + categories + '</nav></section>' +
@@ -276,6 +276,11 @@ function renderDetail(id) {
   const reasons = matching?.reasons || [];
   const providers = (title.availability || []).filter(item => item.status === "confirmed");
   const interaction = profile().interactions?.[title.id] || {};
+  const relatedTitles = title.seriesGroupId
+    ? catalog.listTitles().filter(item => item.id !== title.id && item.status === "published" && item.seriesGroupId === title.seriesGroupId)
+    : title.seriesGroupName
+      ? catalog.listTitles().filter(item => item.id !== title.id && item.status === "published" && item.seriesGroupName === title.seriesGroupName)
+      : [];
   return '<main class="page-content"><div class="detail-topline"><a class="text-link" href="#/recommendations">← 回到推薦結果</a><button class="btn btn-secondary btn-small" data-action="report-title" data-id="' + esc(title.id) + '">回報資料錯誤</button></div>' +
     '<div class="detail-layout"><div class="poster detail-poster ' + workMoodClass(title) + '"><div class="poster-art ' + esc(title.art || "tide") + '"></div><span class="poster-type">' + titleTypeName(title) + ' · ' + esc(title.releaseYear) + '</span><div class="poster-copy"><h3>' + esc(title.title) + '</h3><small>' + esc(title.originalTitle || "") + '</small></div></div>' +
     '<section class="detail-main"><div><p class="detail-meta">' + titleTypeName(title) + ' · ' + esc(title.releaseYear) + ' · ' + esc(formatLength(title)) + '</p><h1 class="detail-title">' + esc(title.title) + '</h1>' +
@@ -292,7 +297,10 @@ function renderDetail(id) {
     '<p class="source-line">最後確認：' + esc(providers[0]?.checkedAt || "尚未確認") + '（示意）</p><div class="aside-section">' +
     '<button class="btn btn-primary btn-block" data-action="toggle-favorite" data-id="' + esc(title.id) + '">' + (interaction.favorite ? "✓ 已收藏稍後觀看" : "+ 收藏稍後觀看") + '</button>' +
     '<button class="btn btn-secondary btn-block spacer-top" data-action="toggle-watched" data-id="' + esc(title.id) + '">' + (interaction.watched ? "已看過 ✓" : "看過了") + '</button>' +
-    '<button class="btn btn-quiet btn-block spacer-top" data-action="not-suitable" data-id="' + esc(title.id) + '">不合喜好</button></div></aside></div></main>';
+    '<button class="btn btn-quiet btn-block spacer-top" data-action="not-suitable" data-id="' + esc(title.id) + '">不合喜好</button></div></aside></div>' +
+    (relatedTitles.length ? '<section class="series-section"><div class="results-heading"><div><p class="eyebrow">MORE FROM THIS STORY WORLD</p><h2>同系列作品</h2><p>' + esc(title.seriesGroupName || "同一系列") + ' · ' + relatedTitles.length + ' 部其他作品</p></div></div><div class="series-grid">' +
+      relatedTitles.map(item => '<a class="series-card" href="#/detail/' + encodeURIComponent(item.id) + '"><div class="poster-art ' + esc(item.art || "tide") + '"></div><span class="series-card-type">' + titleTypeName(item) + ' · ' + esc(item.releaseYear) + '</span><strong>' + esc(item.title) + '</strong><span class="series-card-meta">' + esc(formatLength(item)) + '</span></a>').join("") +
+      '</div></section>' : "") + '</main>';
 }
 
 function renderSaved() {
@@ -323,6 +331,26 @@ function renderTagRequest() {
     '<section class="panel"><h2>我的申請</h2>' + (requests.length ? requests.map(item => '<div class="manager-row"><span><strong>' + esc(item.name) + '</strong><small>' + esc(item.reviewNote || "送出日期：" + localDate(item.createdAt)) + '</small></span><span class="status-pill ' + esc(item.status) + '">' + esc(statusName(item.status)) + '</span></div>').join("") : '<p class="muted small">目前沒有申請紀錄。</p>') + '</section></div></main>';
 }
 
+function renderTitleRequest() {
+  if (!getUser()) return '<main class="page-content"><div class="panel admin-editor"><p class="eyebrow">TITLE SUGGESTION</p><h1>申請新增作品</h1><p class="lead">登入後即可填寫作品資料並送交管理者審核。</p><button class="btn btn-primary" data-action="open-login">使用 Google 登入</button></div></main>';
+  const requests = catalog.listTitleRequests().filter(item => item.requester === getUser().email);
+  const tags = catalog.listSharedTags().filter(item => item.status !== "archived");
+  return '<main class="page-content"><div class="page-heading"><p class="eyebrow">TITLE SUGGESTION</p><h1>申請新增作品</h1><p class="lead">輸入作品基本資料，管理者審核通過後會加入作品一覽。觀看平台與心得來源由管理者後續確認。</p></div>' +
+    '<div class="prefs-layout"><section class="panel"><form id="title-request-form" class="form-grid">' +
+    '<div class="field"><label for="request-title">作品名稱 *</label><input id="request-title" name="title" maxlength="100" required></div>' +
+    '<div class="field"><label for="request-original-title">原文名稱</label><input id="request-original-title" name="originalTitle" maxlength="120"></div>' +
+    '<div class="field"><label for="request-title-type">作品類型 *</label><select id="request-title-type" name="titleType" required><option value="movie">電影</option><option value="series">影集</option></select></div>' +
+    '<div class="field"><label for="request-release-year">上映／首播年份 *</label><input id="request-release-year" name="releaseYear" type="number" min="1888" max="' + (new Date().getFullYear() + 5) + '" value="' + new Date().getFullYear() + '" required></div>' +
+    '<div class="field"><label for="request-runtime">電影片長（分鐘）</label><input id="request-runtime" name="runtimeMinutes" type="number" min="1" placeholder="電影適用"></div>' +
+    '<div class="field"><label for="request-episodes">影集集數</label><input id="request-episodes" name="episodeCount" type="number" min="1" placeholder="影集適用"></div>' +
+    '<div class="field"><label for="request-episode-runtime">影集單集片長（分鐘）</label><input id="request-episode-runtime" name="episodeRuntimeMinutes" type="number" min="1"></div>' +
+    '<div class="field"><label for="request-series-name">系列名稱</label><input id="request-series-name" name="seriesGroupName" maxlength="80" placeholder="若屬同一系列，請填系列名稱"></div>' +
+    '<div class="field full"><span class="field-label">作品分類 *</span><div class="chip-list">' + tags.map(item => chip(item.name, "sharedTagIds", item.id, false)).join("") + '</div><small class="field-hint">至少選擇一個分類。</small></div>' +
+    '<div class="field full"><label for="request-synopsis">劇情簡介 *</label><textarea id="request-synopsis" name="synopsis" minlength="10" maxlength="1200" required placeholder="請輸入至少 10 個字的作品簡介"></textarea></div>' +
+    '<div class="form-footer field full"><a class="btn btn-secondary" href="#/catalog">返回作品一覽</a><button class="btn btn-primary" type="submit">送出作品申請</button></div></form></section>' +
+    '<section class="panel"><h2>我的作品申請</h2>' + (requests.length ? requests.map(item => '<div class="manager-row"><span><strong>' + esc(item.title) + '</strong><small>' + titleTypeName(item) + ' · ' + esc(item.releaseYear) + ' · 送出日期：' + esc(localDate(item.createdAt)) + (item.reviewNote ? '<br>' + esc(item.reviewNote) : '') + '</small></span><span class="status-pill ' + esc(item.status) + '">' + esc(statusName(item.status)) + '</span></div>').join("") : '<p class="muted small">尚無作品申請紀錄。</p>') + '</section></div></main>';
+}
+
 function renderReport(id) {
   const title = titleById(id);
   return '<main class="page-content"><div class="page-heading"><p class="eyebrow">DATA REPORT</p><h1>回報資料</h1><p class="lead">協助我們更正作品、心得來源或觀看管道的資料。</p></div>' +
@@ -334,7 +362,7 @@ function renderReport(id) {
 }
 
 const adminSections = [
-  ["admin", "總覽"], ["admin/titles", "作品資料"], ["admin/tags", "分類申請"],
+  ["admin", "總覽"], ["admin/titles", "作品資料"], ["admin/title-requests", "作品申請"], ["admin/tags", "分類申請"],
   ["admin/reports", "錯誤回報"], ["admin/managers", "管理者名單"]
 ];
 
@@ -351,6 +379,7 @@ function renderAdmin() {
   const path = routePath();
   if (path === "admin") return renderAdminFrame(renderAdminHome());
   if (path === "admin/titles") return renderAdminFrame(renderAdminTitles());
+  if (path === "admin/title-requests") return renderAdminFrame(renderAdminTitleRequests());
   if (path === "admin/editor") return renderAdminFrame(renderTitleEditor());
   if (path === "admin/tags") return renderAdminFrame(renderAdminTags());
   if (path === "admin/reports") return renderAdminFrame(renderAdminReports());
@@ -361,11 +390,13 @@ function renderAdmin() {
 function renderAdminHome() {
   const titles = catalog.listTitles();
   const requests = catalog.listTagRequests().filter(item => item.status === "pending");
+  const titleRequests = catalog.listTitleRequests().filter(item => item.status === "pending");
   const reports = catalog.listReports().filter(item => item.status === "pending");
   const recent = catalog.listAuditLog().slice(0, 5);
   return '<div class="admin-stat-grid"><div class="stat-card"><strong>' + titles.filter(item => item.status === "published").length + '</strong><span>已上架作品</span></div>' +
     '<div class="stat-card"><strong>' + catalog.listSharedTags().length + '</strong><span>共用分類</span></div>' +
     '<div class="stat-card"><strong>' + requests.length + '</strong><span>待審分類申請</span></div>' +
+    '<div class="stat-card"><strong>' + titleRequests.length + '</strong><span>待審作品申請</span></div>' +
     '<div class="stat-card"><strong>' + reports.length + '</strong><span>待處理回報</span></div></div>' +
     '<section class="panel"><h2>最近管理紀錄</h2>' + (recent.length ? '<div class="audit-list">' + recent.map(item => '<div class="audit-row"><span><strong>' + esc(item.action) + '</strong> · ' + esc(item.entityId) + '</span><span class="muted">' + esc(localDate(item.createdAt)) + '</span></div>').join("") + '</div>' : '<p class="muted">尚無管理紀錄。</p>') + '</section>';
 }
@@ -378,6 +409,14 @@ function renderAdminTitles() {
       '<td><span class="status-pill ' + (title.status === "archived" ? "archived" : "confirmed") + '">' + (title.status === "archived" ? "已下架" : "已上架") + '</span></td><td>' + esc(title.availability?.[0]?.checkedAt || "尚未確認") + '</td>' +
       '<td><div class="button-row"><button class="btn btn-secondary btn-small" data-action="edit-title" data-id="' + esc(title.id) + '">編輯</button><button class="btn btn-quiet btn-small" data-action="archive-title" data-id="' + esc(title.id) + '">' + (title.status === "archived" ? "重新上架" : "下架") + '</button></div></td></tr>').join("") +
     '</tbody></table></div>';
+}
+
+function renderAdminTitleRequests() {
+  const requests = catalog.listTitleRequests();
+  return '<div class="admin-toolbar"><div><h2>使用者作品申請</h2><p class="small muted">檢視使用者提供的作品資訊，核准後會加入公開作品目錄。</p></div></div>' +
+    (requests.length ? '<div class="title-request-list">' + requests.map(item => '<article class="panel title-request-card"><div class="title-request-heading"><div><h3>' + esc(item.title) + '</h3><p class="small muted">' + titleTypeName(item) + ' · ' + esc(item.releaseYear) + ' · 申請者：' + esc(item.requester) + '</p></div><span class="status-pill ' + esc(item.status) + '">' + esc(statusName(item.status)) + '</span></div>' +
+      '<details><summary>查看完整資料</summary><dl class="request-details"><dt>原文名稱</dt><dd>' + esc(item.originalTitle || "—") + '</dd><dt>片長／集數</dt><dd>' + esc(formatLength(item)) + '</dd><dt>系列</dt><dd>' + esc(item.seriesGroupName || "—") + '</dd><dt>分類</dt><dd>' + esc((item.sharedTagIds || []).map(id => catalog.listSharedTags().find(tag => tag.id === id)?.name || id).join("、") || "—") + '</dd><dt>劇情簡介</dt><dd>' + esc(item.synopsis) + '</dd></dl></details>' +
+      (item.status === "pending" ? '<div class="button-row spacer-top"><button class="btn btn-primary btn-small" data-action="approve-title-request" data-id="' + esc(item.id) + '">核准並上架</button><button class="btn btn-danger btn-small" data-action="reject-title-request" data-id="' + esc(item.id) + '">退回申請</button></div>' : '<p class="small muted spacer-top">審核者：' + esc(item.reviewer || "—") + ' · ' + esc(item.reviewNote || "無審核備註") + '</p>') + '</article>').join("") + '</div>' : '<div class="empty-state"><h3>目前沒有作品申請</h3><p>使用者送出新增作品申請後會列在這裡。</p></div>');
 }
 
 function renderAvailabilityRow(item = {}, index = 0) {
@@ -469,6 +508,7 @@ function renderRoute() {
   const path = routePath();
   if (path === "welcome") return renderWelcome();
   if (path === "catalog") return renderCatalog();
+  if (path === "title-request") return renderTitleRequest();
   if (path === "preferences") return renderPreferences();
   if (path === "recommendations") return renderRecommendations();
   if (path === "saved") return renderSaved();
@@ -605,6 +645,15 @@ app.addEventListener("click", async event => {
     } catch (error) { notify(error.message, true); }
     return;
   }
+  if (action === "approve-title-request" || action === "reject-title-request") {
+    const decision = action === "approve-title-request" ? "approved" : "rejected";
+    try {
+      await catalog.reviewTitleRequest(id, decision);
+      notify(decision === "approved" ? "作品申請已核准並加入作品一覽。" : "作品申請已退回。");
+      render();
+    } catch (error) { notify(error.message, true); }
+    return;
+  }
   if (action === "resolve-report") {
     try { await catalog.updateReport(id, "resolved"); notify("回報已標記為處理完成。"); render(); }
     catch (error) { notify(error.message, true); }
@@ -673,6 +722,22 @@ app.addEventListener("submit", async event => {
     if (formId === "tag-request-form") {
       await catalog.submitTagRequest(getUser()?.email, data.get("name"), data.get("description"));
       notify("分類申請已送出。");
+      return render();
+    }
+    if (formId === "title-request-form") {
+      await catalog.submitTitleRequest({
+        title: data.get("title"),
+        originalTitle: data.get("originalTitle"),
+        titleType: data.get("titleType"),
+        releaseYear: data.get("releaseYear"),
+        runtimeMinutes: data.get("runtimeMinutes"),
+        episodeCount: data.get("episodeCount"),
+        episodeRuntimeMinutes: data.get("episodeRuntimeMinutes"),
+        seriesGroupName: data.get("seriesGroupName"),
+        sharedTagIds: data.getAll("sharedTagIds"),
+        synopsis: data.get("synopsis")
+      });
+      notify("作品申請已送出，管理者審核後會更新狀態。");
       return render();
     }
     if (formId === "report-form") {

@@ -1,4 +1,4 @@
-import { defaultPreferences, mergeSeedCatalog, ownerEmail, platforms, seedTitles, sharedTags } from "../data/mock-data.js?v=catalog-78-lgbtq";
+import { defaultPreferences, mergeSeedCatalog, ownerEmail, platforms, seedTitles, sharedTags } from "../data/mock-data.js?v=title-requests-series-20261212";
 
 const STORAGE_KEY = "muse-picks-demo-v1";
 
@@ -12,6 +12,7 @@ const initialState = () => ({
   },
   adminEmails: [ownerEmail],
   tagRequests: [],
+  titleRequests: [],
   reports: [],
   auditLog: [],
   sessionEmail: null
@@ -104,6 +105,16 @@ export class LocalRepository {
   saveReviewedTagRequest(item, catalog) {
     this.updateTagRequest(item);
     if (catalog) this.saveCatalog(catalog);
+  }
+  getTitleRequests() { return this.readState().titleRequests; }
+  saveTitleRequests(items) { return this.update(state => { state.titleRequests = items; }); }
+  addTitleRequest(item) { return this.saveTitleRequests([item, ...this.getTitleRequests()]); }
+  updateTitleRequest(item) { return this.saveTitleRequests(this.getTitleRequests().map(existing => existing.id === item.id ? item : existing)); }
+  saveReviewedTitleRequest(item, catalog) {
+    return this.update(state => {
+      state.titleRequests = state.titleRequests.map(existing => existing.id === item.id ? item : existing);
+      if (catalog) state.catalog = catalog;
+    });
   }
   getReports() { return this.readState().reports; }
   saveReports(items) { return this.update(state => { state.reports = items; }); }

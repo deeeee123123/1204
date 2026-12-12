@@ -49,6 +49,7 @@ export class CatalogService {
   getProfile(identity) { return this.repository.getProfile(identity); }
   saveProfile(identity, profile) { return this.repository.saveProfile(identity, profile); }
   listTagRequests() { return this.repository.getTagRequests(); }
+  listTitleRequests() { return this.repository.getTitleRequests(); }
   listReports() { return this.repository.getReports(); }
   listAdmins() { return this.repository.getAdminEmails(); }
   listAuditLog() { return this.repository.getAuditLog(); }
@@ -88,6 +89,98 @@ export class CatalogService {
       reviewer: null,
       reviewNote: ""
     });
+  }
+
+  submitTitleRequest(input) {
+    const user = this.auth.currentUser();
+    if (!user?.email) throw new Error("申請新增作品前，請先登入 Google 帳號。");
+    const title = String(input.title || "").trim();
+    const synopsis = String(input.synopsis || "").trim();
+    const titleType = input.titleType;
+    const releaseYear = Number(input.releaseYear);
+    const catalog = this.repository.getCatalog();
+    const sharedTagIds = [...new Set(input.sharedTagIds || [])]
+      .filter(id => catalog.sharedTags.some(tag => tag.id === id && tag.status !== "archived"));
+    if (!title || title.length > 100) throw new Error("作品名稱請輸入 1 至 100 個字。");
+    if (!synopsis || synopsis.length < 10 || synopsis.length > 1200) throw new Error("劇情簡介請輸入 10 至 1200 個字。");
+    if (!["movie", "series"].includes(titleType)) throw new Error("請選擇電影或影集。");
+    if (!Number.isInteger(releaseYear) || releaseYear < 1888 || releaseYear > new Date().getFullYear() + 5) throw new Error("請輸入有效的上映年份。");
+    if (!sharedTagIds.length) throw new Error("請至少選擇一個作品分類。");
+    const normalizedTitle = title.toLocaleLowerCase();
+    const duplicate = [...catalog.titles, ...this.repository.getTitleRequests().filter(item => item.status === "pending")]
+      .some(item => String(item.title || "").toLocaleLowerCase() === normalizedTitle && Number(item.releaseYear) === releaseYear);
+    if (duplicate) throw new Error("相同作品名稱與年份已存在或正在審核中。");
+
+    const seriesGroupName = String(input.seriesGroupName || "").trim().slice(0, 80);
+    const seriesGroupId = seriesGroupName
+      ? "series-" + seriesGroupName.toLocaleLowerCase().replace(/\s+/g, "-")
+      : "";
+    return this.repository.addTitleRequest({
+      id: "title-request-" + crypto.randomUUID(),
+      titleId: "submitted-title-" + crypto.randomUUID(),
+      title,
+      originalTitle: String(input.originalTitle || "").trim().slice(0, 120),
+      titleType,
+      releaseYear,
+      runtimeMinutes: titleType === "movie" ? Number(input.runtimeMinutes) || null : null,
+      episodeCount: titleType === "series" ? Number(input.episodeCount) || null : null,
+      episodeRuntimeMinutes: titleType === "series" ? Number(input.episodeRuntimeMinutes) || null : null,
+      synopsis,
+      sharedTagIds,
+      seriesGroupId,
+      seriesGroupName,
+      status: "pending",
+      requester: user.email.toLowerCase(),
+      createdAt: new Date().toISOString(),
+      reviewer: null,
+      reviewNote: ""
+    });
+  }
+
+  reviewTitleRequest(requestId, decision, note = "") {
+    const reviewer = this.requireAdmin();
+    if (!["approved", "rejected"].includes(decision)) throw new Error("審核狀態無效。");
+    const requests = this.repository.getTitleRequests();
+    const item = requests.find(request => request.id === requestId);
+    if (!item || item.status !== "pending") throw new Error("找不到待審核的作品申請。");
+    item.status = decision;
+    item.reviewer = reviewer.email;
+    item.reviewNote = String(note || "").trim();
+    item.reviewedAt = new Date().toISOString();
+    let catalog = null;
+    if (decision === "approved") {
+      catalog = this.repository.getCatalog();
+      catalog.titles.unshift({
+        id: item.titleId,
+        title: item.title,
+        originalTitle: item.originalTitle,
+        titleType: item.titleType,
+        releaseYear: item.releaseYear,
+        runtimeMinutes: item.runtimeMinutes,
+        episodeCount: item.episodeCount,
+        episodeRuntimeMinutes: item.episodeRuntimeMinutes,
+        synopsis: item.synopsis,
+        sharedTagIds: item.sharedTagIds,
+        seriesGroupId: item.seriesGroupId,
+        seriesGroupName: item.seriesGroupName,
+        endingTags: [],
+        castPreferenceTags: [],
+        hardTags: [],
+        positiveSummary: "資料待整理。",
+        criticalSummary: "資料待整理。",
+        digestSourceName: "",
+        digestSourceUrl: "",
+        digestCheckedAt: "",
+        availability: [],
+        status: "published",
+        art: "tide",
+        createdAt: new Date().toISOString()
+      });
+    }
+    const save = this.repository.saveReviewedTitleRequest
+      ? this.repository.saveReviewedTitleRequest(item, catalog)
+      : Promise.all([this.repository.updateTitleRequest(item), catalog ? this.repository.saveCatalog(catalog) : Promise.resolve()]);
+    return Promise.resolve(save).then(() => this.audit(reviewer.email, "作品申請" + (decision === "approved" ? "核准上架" : "退回"), "titleRequest", requestId));
   }
 
   reviewTagRequest(requestId, decision, note = "") {

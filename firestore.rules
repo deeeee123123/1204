@@ -86,6 +86,45 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /titleRequests/{requestId} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'id', 'titleId', 'title', 'originalTitle', 'titleType', 'releaseYear',
+          'runtimeMinutes', 'episodeCount', 'episodeRuntimeMinutes', 'synopsis',
+          'sharedTagIds', 'seriesGroupId', 'seriesGroupName', 'status', 'requester',
+          'createdAt', 'reviewer', 'reviewNote'
+        ])
+        && request.resource.data.id == requestId
+        && request.resource.data.titleId is string
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 100
+        && request.resource.data.originalTitle is string
+        && request.resource.data.titleType in ['movie', 'series']
+        && request.resource.data.releaseYear is int
+        && request.resource.data.releaseYear >= 1888
+        && request.resource.data.releaseYear <= 2100
+        && request.resource.data.synopsis is string
+        && request.resource.data.synopsis.size() >= 10
+        && request.resource.data.synopsis.size() <= 1200
+        && request.resource.data.sharedTagIds is list
+        && request.resource.data.sharedTagIds.size() > 0
+        && request.resource.data.sharedTagIds.size() <= 9
+        && request.resource.data.seriesGroupId is string
+        && request.resource.data.seriesGroupName is string
+        && request.resource.data.seriesGroupName.size() <= 80
+        && request.resource.data.status == 'pending'
+        && request.resource.data.requester is string
+        && request.resource.data.requester == request.auth.token.email
+        && request.resource.data.createdAt is string
+        && request.resource.data.reviewer == null
+        && request.resource.data.reviewNote == '';
+      allow get, list: if isAdmin()
+        || (signedIn() && resource.data.requester == request.auth.token.email);
+      allow update: if isAdmin() && request.resource.data.id == requestId;
+      allow delete: if false;
+    }
+
     match /reports/{reportId} {
       allow create: if request.resource.data.id == reportId
         && request.resource.data.status == 'pending'

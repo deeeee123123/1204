@@ -289,6 +289,8 @@ const simulatedTitles = simulatedTitleWorlds.flatMap((world, worldIndex) =>
 
     return {
       id,
+      seriesGroupId: "series-" + world.name.toLocaleLowerCase().replace(/\s+/g, "-"),
+      seriesGroupName: world.name,
       titleType: isSeries ? "series" : "movie",
       title: world.name + ending.name,
       originalTitle: world.english + " " + ending.english,
@@ -326,9 +328,21 @@ export function mergeSeedCatalog(catalog) {
     const ids = new Set(rows.map(item => item.id));
     return [...rows, ...seeds.filter(item => !ids.has(item.id))];
   };
+  const titles = mergeById(source.titles, seedTitles);
+  const seedById = new Map(seedTitles.map(item => [item.id, item]));
   return {
     ...source,
-    titles: mergeById(source.titles, seedTitles),
+    titles: titles.map(title => {
+      const seeded = seedById.get(title.id);
+      if (!seeded?.seriesGroupId || title.seriesGroupId) return title;
+      return {
+        ...title,
+        seriesGroupId: title.seriesGroupName
+          ? "series-" + title.seriesGroupName.toLocaleLowerCase().replace(/\s+/g, "-")
+          : seeded.seriesGroupId,
+        seriesGroupName: title.seriesGroupName || seeded.seriesGroupName
+      };
+    }),
     sharedTags: mergeById(source.sharedTags, sharedTags),
     platforms: mergeById(source.platforms, platforms)
   };
