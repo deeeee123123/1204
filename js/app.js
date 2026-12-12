@@ -48,8 +48,16 @@ function chip(label, name, value, checked, type = "checkbox") {
     (checked ? " checked" : "") + '><span>' + esc(label) + '</span></label>';
 }
 
+function workMoodClass(title) {
+  const endings = title.endingTags || [];
+  const genres = title.sharedTagIds || [];
+  if ((title.hardTags || []).length || endings.includes("dark") || endings.includes("bittersweet")) return "tone-deep";
+  if (endings.includes("warm") || genres.includes("comedy") || genres.includes("family")) return "tone-bright";
+  return "tone-balanced";
+}
+
 function poster(title, extraClass = "") {
-  return '<div class="poster ' + extraClass + '" aria-label="' + esc(title.title + " 示意封面") + '">' +
+  return '<div class="poster ' + workMoodClass(title) + ' ' + extraClass + '" aria-label="' + esc(title.title + " 示意封面") + '">' +
     '<div class="poster-art ' + esc(title.art || "tide") + '"></div>' +
     '<span class="poster-type">' + titleTypeName(title) + " · " + esc((title.sharedTagIds || []).slice(0, 2).map(id => catalog.listSharedTags().find(tag => tag.id === id)?.name || id).join("／")) + '</span>' +
     '<div class="poster-copy"><h3>' + esc(title.title) + '</h3><small>' + esc(title.originalTitle || "") + '</small></div></div>';
@@ -107,7 +115,7 @@ function renderMovieCard(title) {
   const availability = (title.availability || []).find(item => item.status === "confirmed");
   const provider = availability ? providerName(availability.providerId) : "觀看資料待確認";
   const tags = (title.sharedTagIds || []).map(id => catalog.listSharedTags().find(tag => tag.id === id)?.name || id);
-  return '<article class="card movie-card">' + poster(title) +
+  return '<article class="card movie-card ' + workMoodClass(title) + '">' + poster(title) +
     '<div class="movie-card-body"><p class="movie-meta">' + titleTypeName(title) + " · " + esc(title.releaseYear) + " · " + esc(formatLength(title)) + '</p>' +
     '<h3 class="movie-title">' + esc(title.title) + '</h3>' +
     '<div class="reason-list">' + (title.reasons || []).map(reason => '<span class="tag">' + esc(reason) + '</span>').join("") + '</div>' +
@@ -209,7 +217,7 @@ function renderDetail(id) {
   const providers = (title.availability || []).filter(item => item.status === "confirmed");
   const interaction = profile().interactions?.[title.id] || {};
   return '<main class="page-content"><div class="detail-topline"><a class="text-link" href="#/recommendations">← 回到推薦結果</a><button class="btn btn-secondary btn-small" data-action="report-title" data-id="' + esc(title.id) + '">回報資料錯誤</button></div>' +
-    '<div class="detail-layout"><div class="poster detail-poster"><div class="poster-art ' + esc(title.art || "tide") + '"></div><span class="poster-type">' + titleTypeName(title) + ' · ' + esc(title.releaseYear) + '</span><div class="poster-copy"><h3>' + esc(title.title) + '</h3><small>' + esc(title.originalTitle || "") + '</small></div></div>' +
+    '<div class="detail-layout"><div class="poster detail-poster ' + workMoodClass(title) + '"><div class="poster-art ' + esc(title.art || "tide") + '"></div><span class="poster-type">' + titleTypeName(title) + ' · ' + esc(title.releaseYear) + '</span><div class="poster-copy"><h3>' + esc(title.title) + '</h3><small>' + esc(title.originalTitle || "") + '</small></div></div>' +
     '<section class="detail-main"><div><p class="detail-meta">' + titleTypeName(title) + ' · ' + esc(title.releaseYear) + ' · ' + esc(formatLength(title)) + '</p><h1 class="detail-title">' + esc(title.title) + '</h1>' +
     '<div class="match-reasons spacer-top">' + reasons.map(item => '<span class="tag">' + esc(item) + '</span>').join("") + '</div></div>' +
     '<section><h2>劇情簡介</h2><p>' + esc(title.synopsis) + '</p></section>' +
@@ -232,7 +240,7 @@ function renderSaved() {
   const keyed = profile().interactions || {};
   const titles = Object.entries(keyed).filter(([, value]) => value.favorite).map(([id]) => titleById(id)).filter(Boolean);
   return '<main class="page-content"><div class="page-heading"><p class="eyebrow">YOUR WATCHLIST</p><h1>稍後想看</h1><p class="lead">把感興趣的作品先收在這裡；看過後可以更新狀態。</p></div>' +
-    (titles.length ? '<div class="saved-list">' + titles.map(title => '<article class="panel saved-row"><div class="poster-art saved-art ' + esc(title.art || "tide") + '"></div>' +
+    (titles.length ? '<div class="saved-list">' + titles.map(title => '<article class="panel saved-row ' + workMoodClass(title) + '"><div class="poster-art saved-art ' + esc(title.art || "tide") + '"></div>' +
       '<div><p class="movie-meta">' + titleTypeName(title) + ' · ' + esc(title.releaseYear) + ' · ' + esc(formatLength(title)) + '</p><h3>' + esc(title.title) + '</h3><p>' + esc(title.synopsis) + '</p></div>' +
       '<div class="saved-actions"><a class="btn btn-secondary btn-small" href="#/detail/' + encodeURIComponent(title.id) + '">查看作品</a>' +
       '<button class="btn btn-quiet btn-small" data-action="toggle-watched" data-id="' + esc(title.id) + '">看過了</button>' +
