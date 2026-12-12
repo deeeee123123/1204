@@ -21,6 +21,7 @@ const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
 }[char]));
 const routePath = () => decodeURIComponent((location.hash.replace(/^#\/?/, "") || "welcome").split("?")[0]);
+const routeQuery = () => new URLSearchParams(location.hash.includes("?") ? location.hash.slice(location.hash.indexOf("?") + 1) : "");
 const go = path => { location.hash = "/" + path.replace(/^\//, ""); };
 const getUser = () => auth.currentUser();
 const identity = () => getUser() ? "user:" + getUser().uid : "guest";
@@ -56,10 +57,10 @@ function workMoodClass(title) {
   return "tone-balanced";
 }
 
-function poster(title, extraClass = "") {
+function poster(title, extraClass = "", sharedTags = catalog.listSharedTags()) {
   return '<div class="poster ' + workMoodClass(title) + ' ' + extraClass + '" aria-label="' + esc(title.title + " 示意封面") + '">' +
     '<div class="poster-art ' + esc(title.art || "tide") + '"></div>' +
-    '<span class="poster-type">' + titleTypeName(title) + " · " + esc((title.sharedTagIds || []).slice(0, 2).map(id => catalog.listSharedTags().find(tag => tag.id === id)?.name || id).join("／")) + '</span>' +
+    '<span class="poster-type">' + titleTypeName(title) + " · " + esc((title.sharedTagIds || []).slice(0, 2).map(id => sharedTags.find(tag => tag.id === id)?.name || id).join("／")) + '</span>' +
     '<div class="poster-copy"><h3>' + esc(title.title) + '</h3><small>' + esc(title.originalTitle || "") + '</small></div></div>';
 }
 
@@ -71,6 +72,7 @@ function renderHeader() {
   return '<header class="site-header">' +
     '<a class="brand" href="#/welcome" aria-label="幕選首頁"><span class="brand-mark">幕</span><span class="brand-copy"><strong>幕選</strong><small>故事，剛好對味</small></span></a>' +
     '<nav class="primary-nav" aria-label="主要導覽">' +
+    '<a class="nav-link" href="#/catalog" ' + (isCurrent("catalog") ? 'aria-current="page"' : "") + '>作品一覽</a>' +
     '<a class="nav-link" href="#/recommendations" ' + (isCurrent("recommendations") ? 'aria-current="page"' : "") + '>為你推薦</a>' +
     '<a class="nav-link" href="#/preferences" ' + (isCurrent("preferences") ? 'aria-current="page"' : "") + '>偏好設定</a>' +
     '<a class="nav-link" href="#/saved" ' + (isCurrent("saved") ? 'aria-current="page"' : "") + '>稍後想看 <span class="small"> ' + savedCount + '</span></a>' +
@@ -99,6 +101,7 @@ function renderWelcome() {
     '<p class="lead">先用幾個偏好整理出可能合適的作品，再看推薦理由、觀眾心得與合法觀看方式。</p>' +
     '<div class="button-row"><button class="btn btn-primary" data-action="start-exploring">開始探索 <span aria-hidden="true">→</span></button>' +
     '<a class="btn btn-secondary" href="#/recommendations">看看推薦</a></div>' +
+    '<form id="catalog-search-form" class="home-search" role="search"><label class="sr-only" for="home-catalog-query">搜尋作品</label><span class="home-search-icon" aria-hidden="true">⌕</span><input id="home-catalog-query" name="query" type="search" maxlength="80" placeholder="搜尋作品名稱、類型或劇情" autocomplete="off"><button class="btn btn-primary" type="submit">搜尋</button></form>' +
     '<p class="small muted spacer-top">訪客也能開始；登入後的資料會另外保存，不會匯入訪客內容。</p></div>' +
     '<div class="hero-art" role="img" aria-label="以海岸與月色呈現的故事封面示意"><span class="hero-art-label">每個故事，都有自己的時區</span></div></section>' +
     '<section class="feature-strip" aria-label="探索流程">' +
@@ -109,13 +112,12 @@ function renderWelcome() {
     '<div class="result-grid">' + preview + '</div></section></main>';
 }
 
-function renderMovieCard(title) {
+function renderMovieCard(title, sharedTags = catalog.listSharedTags(), platforms = catalog.listPlatforms()) {
   const p = profile();
   const interaction = p.interactions?.[title.id] || {};
   const availability = (title.availability || []).find(item => item.status === "confirmed");
-  const provider = availability ? providerName(availability.providerId) : "觀看資料待確認";
-  const tags = (title.sharedTagIds || []).map(id => catalog.listSharedTags().find(tag => tag.id === id)?.name || id);
-  return '<article class="card movie-card ' + workMoodClass(title) + '">' + poster(title) +
+  const provider = availability ? (platforms.find(item => item.id === availability.providerId)?.name || "其他平台") : "觀看資料待確認";
+  return '<article class="card movie-card ' + workMoodClass(title) + '">' + poster(title, "", sharedTags) +
     '<div class="movie-card-body"><p class="movie-meta">' + titleTypeName(title) + " · " + esc(title.releaseYear) + " · " + esc(formatLength(title)) + '</p>' +
     '<h3 class="movie-title">' + esc(title.title) + '</h3>' +
     '<div class="reason-list">' + (title.reasons || []).map(reason => '<span class="tag">' + esc(reason) + '</span>').join("") + '</div>' +
@@ -174,6 +176,46 @@ function renderRecommendations() {
       '<div class="no-results"><h3>目前沒有符合條件的作品</h3><p>作品需符合至少 3 項已設定偏好；若設定不足 3 項，則須全部符合。硬性避雷仍會排除作品，你可以調整偏好後再試一次。</p><a class="btn btn-primary" href="#/preferences">調整偏好</a></div>') +
     (result.items.length > 0 && result.needsBroaderPreferences ? '<div class="alert-note spacer-top"><strong>目前符合條件的作品不到 3 部</strong>可以放寬一般偏好查看更多；硬性排除不會自動取消。</div>' : "") +
     '</section>' + renderResultsAside() + '</div></main>';
+}
+
+function catalogUrl(category = "all", query = "") {
+  const params = new URLSearchParams();
+  if (category && category !== "all") params.set("category", category);
+  if (query.trim()) params.set("q", query.trim());
+  const encodedParams = params.toString();
+  return "#/catalog" + (encodedParams ? "?" + encodedParams : "");
+}
+
+function renderCatalog() {
+  const params = routeQuery();
+  const query = (params.get("q") || "").trim();
+  const selectedCategory = params.get("category") || "all";
+  const availableTags = catalog.listSharedTags().filter(item => item.status !== "archived");
+  const availablePlatforms = catalog.listPlatforms();
+  const publishedTitles = catalog.listTitles().filter(title => title.status === "published");
+  const tagById = new Map(availableTags.map(item => [item.id, item]));
+  const normalizedQuery = query.toLocaleLowerCase();
+  const matchesQuery = title => {
+    if (!normalizedQuery) return true;
+    const tagNames = (title.sharedTagIds || []).map(id => tagById.get(id)?.name || id);
+    const searchableText = [title.title, title.originalTitle, title.synopsis, ...tagNames].join(" ").toLocaleLowerCase();
+    return searchableText.includes(normalizedQuery);
+  };
+  const matchesCategory = title => selectedCategory === "all" || (title.sharedTagIds || []).includes(selectedCategory);
+  const visibleTitles = publishedTitles.filter(title => matchesCategory(title) && matchesQuery(title));
+  const categoryCount = tagId => publishedTitles.filter(title => (title.sharedTagIds || []).includes(tagId)).length;
+  const categories = [
+    '<a class="catalog-filter' + (selectedCategory === "all" ? " is-active" : "") + '" href="' + catalogUrl("all", query) + '"' + (selectedCategory === "all" ? ' aria-current="true"' : "") + '>全部 <span>' + publishedTitles.length + '</span></a>',
+    ...availableTags.map(item => '<a class="catalog-filter' + (selectedCategory === item.id ? " is-active" : "") + '" href="' + catalogUrl(item.id, query) + '"' + (selectedCategory === item.id ? ' aria-current="true"' : "") + '>' + esc(item.name) + ' <span>' + categoryCount(item.id) + '</span></a>')
+  ].join("");
+  return '<main class="page-content"><div class="page-heading"><p class="eyebrow">THE LIBRARY</p><h1>作品一覽</h1><p class="lead">瀏覽完整作品目錄，依分類挑選下一部想認識的故事。</p></div>' +
+    '<section class="catalog-tools"><form id="catalog-search-form" class="catalog-search" role="search"><label class="sr-only" for="catalog-query">搜尋作品</label><span class="home-search-icon" aria-hidden="true">⌕</span><input id="catalog-query" name="query" type="search" maxlength="80" value="' + esc(query) + '" placeholder="搜尋作品名稱、類型或劇情" autocomplete="off"><button class="btn btn-primary" type="submit">搜尋作品</button>' +
+    (query ? '<a class="btn btn-quiet" href="' + catalogUrl(selectedCategory, "") + '">清除搜尋</a>' : "") + '</form>' +
+    '<nav class="catalog-filters" aria-label="依作品分類篩選">' + categories + '</nav></section>' +
+    '<div class="results-heading catalog-results-heading"><div><h2>' + (selectedCategory === "all" ? "所有上架作品" : esc(tagById.get(selectedCategory)?.name || "分類作品")) + '</h2><p>' + visibleTitles.length + ' 部作品' + (query ? '符合「' + esc(query) + '」' : "") + '</p></div></div>' +
+    (visibleTitles.length ? '<div class="result-grid catalog-grid">' + visibleTitles.map(title => renderMovieCard(title, availableTags, availablePlatforms)).join("") + '</div>' :
+      '<div class="empty-state"><h2>沒有找到符合的作品</h2><p>試試其他關鍵字，或切換作品分類。</p><a class="btn btn-secondary" href="' + catalogUrl("all", "") + '">顯示全部作品</a></div>') +
+    '</main>';
 }
 
 function renderPreferences() {
@@ -408,6 +450,7 @@ function renderAdminManagers() {
 function renderRoute() {
   const path = routePath();
   if (path === "welcome") return renderWelcome();
+  if (path === "catalog") return renderCatalog();
   if (path === "preferences") return renderPreferences();
   if (path === "recommendations") return renderRecommendations();
   if (path === "saved") return renderSaved();
@@ -582,6 +625,11 @@ app.addEventListener("submit", async event => {
   const formId = form.getAttribute("id");
   const data = readFormData(form);
   try {
+    if (formId === "catalog-search-form") {
+      const category = routePath() === "catalog" ? (routeQuery().get("category") || "all") : "all";
+      location.hash = catalogUrl(category, String(data.get("query") || ""));
+      return;
+    }
     if (formId === "prefs-form") {
       const p = profile();
       p.preferences = {
