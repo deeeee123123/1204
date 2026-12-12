@@ -214,12 +214,16 @@ function renderMovieCard(title, context = {}) {
   const platforms = Array.isArray(context?.platforms) ? context.platforms : catalog.listPlatforms();
   const p = profile();
   const interaction = p.interactions?.[title.id] || {};
+  const preferredTagIds = new Set(p.preferences?.genres || []);
+  const matchingPreferenceTags = (title.sharedTagIds || [])
+    .filter(id => preferredTagIds.has(id))
+    .map(id => sharedTags.find(tag => tag.id === id)?.name || id);
   const availability = (title.availability || []).find(item => item.status === "confirmed");
   const provider = availability ? (platforms.find(item => item.id === availability.providerId)?.name || "其他平台") : "觀看資料待確認";
   return '<article class="card movie-card ' + workMoodClass(title) + '" data-title-id="' + esc(title.id) + '">' + poster(title, "", sharedTags) +
     '<div class="movie-card-body"><p class="movie-meta">' + titleTypeName(title) + " · " + esc(title.releaseYear) + " · " + esc(formatLength(title)) + '</p>' +
     '<h3 class="movie-title">' + esc(title.title) + '</h3>' +
-    '<div class="reason-list">' + (title.reasons || []).map(reason => '<span class="tag">' + esc(reason) + '</span>').join("") + '</div>' +
+    '<div class="reason-list">' + matchingPreferenceTags.map(tag => '<span class="tag">' + esc(tag) + '</span>').join("") + '</div>' +
     '<p class="movie-description">' + esc(title.synopsis) + '</p>' +
     renderReviewPreview(title.id) +
     '<div class="availability-preview"><strong>' + esc(provider) + " · 示意" + '</strong><span class="' + (availability?.accessType === "rent" ? "rent" : "") + '">' + esc(availability ? accessTypeLabels[availability.accessType] : "狀態待確認") + '</span></div>' +
