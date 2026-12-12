@@ -67,13 +67,27 @@ export class CatalogService {
     if (!normalized || normalized.length > 20) throw new Error("標籤請輸入 1 至 20 個字。");
     const profile = this.repository.getProfile(identity);
     if (profile.privateTags.some(item => item.name.toLowerCase() === normalized.toLowerCase())) throw new Error("這個個人標籤已存在。");
-    profile.privateTags.push({ id: "personal-" + Date.now(), name: normalized });
+    const palette = ["sage", "amber", "rose", "blue", "violet", "teal"];
+    const counts = palette.map(color => profile.privateTags.filter((item, index) =>
+      (palette.includes(item.color) ? item.color : palette[index % palette.length]) === color
+    ).length);
+    const color = palette[counts.findIndex(count => count === Math.min(...counts))];
+    profile.privateTags.push({ id: "personal-" + crypto.randomUUID(), name: normalized, color });
     return this.repository.saveProfile(identity, profile);
   }
 
   removePrivateTag(identity, tagId) {
     const profile = this.repository.getProfile(identity);
+    const removed = profile.privateTags.find(item => item.id === tagId);
     profile.privateTags = profile.privateTags.filter(item => item.id !== tagId);
+    for (const [titleId, tags] of Object.entries(profile.titlePersonalTags || {})) {
+      profile.titlePersonalTags[titleId] = tags.filter(item =>
+        item.key !== "private:" + tagId &&
+        !(item.source === "private" && item.tagId === tagId) &&
+        !(removed && !item.source && item.name === removed.name)
+      );
+      if (!profile.titlePersonalTags[titleId].length) delete profile.titlePersonalTags[titleId];
+    }
     return this.repository.saveProfile(identity, profile);
   }
 
@@ -81,39 +95,81 @@ export class CatalogService {
     return this.repository.getProfile(identity).titlePersonalTags?.[titleId] || [];
   }
 
-  addTitlePersonalTag(identity, titleId, name) {
+  listTitlePersonalTagOptions(identity) {
+    const privateTags = this.repository.getProfile(identity).privateTags || [];
+    const palette = ["sage", "amber", "rose", "blue", "violet", "teal"];
+    return [
+      ...this.listSharedTags().filter(tag => tag.status !== "archived").map(tag => ({
+        key: "shared:" + tag.id, source: "shared", tagId: tag.id, name: tag.name
+      })),
+      ...privateTags.map((tag, index) => ({
+        key: "private:" + tag.id, source: "private", tagId: tag.id, name: tag.name,
+        color: palette.includes(tag.color) ? tag.color : palette[index % palette.length]
+      }))
+    ];
+  }
+
+  saveTitlePersonalTags(identity, titleId, selectedKeys) {
     const user = this.auth.currentUser();
     if (!user?.uid || String(identity || "").replace(/^user:/, "") !== user.uid) {
-      throw new Error("請先使用 Google 帳號登入後再新增個人標籤。");
+      throw new Error("請先使用 Google 帳號登入後再編輯作品個人分類。");
     }
     const title = this.listTitles().find(item => item.id === titleId && item.status === "published");
     if (!title) throw new Error("找不到已上架的作品。");
-    const normalized = String(name || "").trim();
-    if (!normalized || normalized.length > 20) throw new Error("個人標籤請輸入 1 至 20 個字。");
     const profile = this.repository.getProfile(identity);
     profile.titlePersonalTags ||= {};
-    const tags = profile.titlePersonalTags[titleId] || [];
-    if (tags.some(item => item.name.toLowerCase() === normalized.toLowerCase())) {
-      throw new Error("你已為這部作品新增相同的個人標籤。");
+    const existing = profile.titlePersonalTags[titleId] || [];
+    const options = this.listTitlePersonalTagOptions(identity);
+    const optionByKey = new Map(options.map(option => [option.key, option]));
+    const uniqueKeys = [...new Set((selectedKeys || []).map(value => String(value)))];
+    if (uniqueKeys.some(key => !optionByKey.has(key))) {
+      throw new Error("部分標籤已不存在，請重新選擇後再儲存。");
     }
-    const palette = ["sage", "amber", "rose", "blue", "violet", "teal"];
-    const counts = palette.map(color => tags.filter(item => item.color === color).length);
-    const lowestCount = Math.min(...counts);
-    const color = palette[counts.findIndex(count => count === lowestCount)];
-    profile.titlePersonalTags[titleId] = [...tags, { id: "title-personal-" + crypto.randomUUID(), name: normalized, color }];
+    const existingByKey = new Map(existing.filter(item => item.key || (item.source && item.tagId))
+      .map(item => [item.key || item.source + ":" + item.tagId, item]));
+    const selected = [];
+    for (const key of uniqueKeys) {
+      const option = optionByKey.get(key);
+      if (option.source === "shared") {
+        selected.push({ ...option, color: null });
+        continue;
+      }
+      const previous = existingByKey.get(key);
+      selected.push({ ...option, color: previous?.color || option.color });
+    }
+    if (selected.length) profile.titlePersonalTags[titleId] = selected;
+    else delete profile.titlePersonalTags[titleId];
     return this.repository.saveProfile(identity, profile);
   }
 
-  removeTitlePersonalTag(identity, titleId, tagId) {
-    const user = this.auth.currentUser();
-    if (!user?.uid || String(identity || "").replace(/^user:/, "") !== user.uid) {
-      throw new Error("請先使用 Google 帳號登入後再管理個人標籤。");
-    }
+  migrateLegacyTitlePersonalTags(identity) {
     const profile = this.repository.getProfile(identity);
+    profile.privateTags ||= [];
     profile.titlePersonalTags ||= {};
-    profile.titlePersonalTags[titleId] = (profile.titlePersonalTags[titleId] || []).filter(item => item.id !== tagId);
-    if (!profile.titlePersonalTags[titleId].length) delete profile.titlePersonalTags[titleId];
-    return this.repository.saveProfile(identity, profile);
+    let changed = false;
+    for (const [titleId, tags] of Object.entries(profile.titlePersonalTags)) {
+      profile.titlePersonalTags[titleId] = tags.map(tag => {
+        if (tag.key && tag.source && tag.tagId) return tag;
+        const name = String(tag.name || "").trim();
+        const privateMatch = profile.privateTags.find(item => item.name.toLowerCase() === name.toLowerCase());
+        const sharedMatch = this.listSharedTags().find(item => item.status !== "archived" && item.name.toLowerCase() === name.toLowerCase());
+        const match = privateMatch ? { source: "private", tagId: privateMatch.id, name: privateMatch.name } :
+          sharedMatch ? { source: "shared", tagId: sharedMatch.id, name: sharedMatch.name } : null;
+        let selection = match;
+        if (!selection) {
+          const palette = ["sage", "amber", "rose", "blue", "violet", "teal"];
+          const privateTag = { id: tag.id || "personal-legacy-" + crypto.randomUUID(), name, color: palette[profile.privateTags.length % palette.length] };
+          if (!privateTag.name) return tag;
+          profile.privateTags.push(privateTag);
+          selection = { source: "private", tagId: privateTag.id, name: privateTag.name };
+        }
+        changed = true;
+        const privateTag = selection.source === "private" ? profile.privateTags.find(item => item.id === selection.tagId) : null;
+        return { ...selection, key: selection.source + ":" + selection.tagId, color: tag.color || privateTag?.color || null };
+      });
+    }
+    if (!changed) return Promise.resolve(false);
+    return Promise.resolve(this.repository.saveProfile(identity, profile)).then(() => true);
   }
 
   submitTagRequest(userEmail, name, description) {

@@ -904,6 +904,21 @@ body {
 .title-personal-tags-section .section-heading-row h2 { margin: 0; }
 .title-personal-tags-section > p { margin: 0 0 9px; }
 .title-personal-tags-section .field-hint { margin: 7px 0 0; }
+.title-personal-tag-form { display: grid; gap: 13px; }
+.personal-tag-choice-group { display: grid; gap: 7px; }
+.personal-tag-choice-group > p { margin: 0; color: var(--muted); font-size: 11px; font-weight: 650; }
+.personal-tag-choice--sage span { color: #d9eddb; background: #294234; border-color: #476c50; }
+.personal-tag-choice--amber span { color: #f4dfb6; background: #493a24; border-color: #80633a; }
+.personal-tag-choice--rose span { color: #f2d4d7; background: #482c34; border-color: #754450; }
+.personal-tag-choice--blue span { color: #d2e5f1; background: #293d4c; border-color: #47687f; }
+.personal-tag-choice--violet span { color: #e2d9f2; background: #3b304b; border-color: #62517d; }
+.personal-tag-choice--teal span { color: #cde9e4; background: #263f3e; border-color: #416d68; }
+.personal-tag-choice--sage input:checked + span { color: #edffef; background: #355941; border-color: #83b08b; }
+.personal-tag-choice--amber input:checked + span { color: #fff3d8; background: #634c2b; border-color: #b68e4f; }
+.personal-tag-choice--rose input:checked + span { color: #ffeaed; background: #613943; border-color: #a86a78; }
+.personal-tag-choice--blue input:checked + span { color: #e8f6ff; background: #38566b; border-color: #6f9ab6; }
+.personal-tag-choice--violet input:checked + span { color: #f4edff; background: #514265; border-color: #8b75ad; }
+.personal-tag-choice--teal input:checked + span { color: #e2fffa; background: #315553; border-color: #649a94; }
 .title-personal-tag-preview { display: grid; gap: 4px; margin: 0 0 10px; }
 .title-personal-tag-preview > small { color: #b7aaa0; font-size: 10px; }
 .title-personal-tag-preview .chip-list { gap: 5px; }
@@ -947,7 +962,5 @@ body {
 
 @media (max-width: 600px) {
   .title-personal-tags-section .section-heading-row { align-items: flex-start; }
-  .title-personal-tags-section .inline-form { flex-wrap: wrap; }
-  .title-personal-tags-section .inline-form input { flex-basis: 100%; }
-  .title-personal-tags-section .inline-form button { width: 100%; }
+  .title-personal-tag-form > button { width: 100%; }
 }
