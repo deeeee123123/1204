@@ -48,6 +48,7 @@ export class FirebaseAuthService {
   currentUser() { return this.user; }
   async signIn() {
     try {
+      this.googleProvider.setCustomParameters({ prompt: "select_account" });
       const result = await signInWithPopup(this.firebaseAuth, this.googleProvider);
       await this.waitFor(result.user.uid);
       if (this.repository.connectionError) throw this.repository.connectionError;

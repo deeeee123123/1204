@@ -71,6 +71,7 @@ export class CatalogService {
 
   submitTagRequest(userEmail, name, description) {
     if (!userEmail) throw new Error("申請共用分類前，請先登入 Google 帳號。");
+    if (this.auth.isAdmin?.(userEmail)) throw new Error("管理者帳號不需申請共用分類。");
     const normalized = String(name || "").trim();
     if (!normalized || normalized.length > 24) throw new Error("分類名稱請輸入 1 至 24 個字。");
     const catalog = this.repository.getCatalog();
@@ -94,6 +95,7 @@ export class CatalogService {
   submitTitleRequest(input) {
     const user = this.auth.currentUser();
     if (!user?.email) throw new Error("申請新增作品前，請先登入 Google 帳號。");
+    if (this.auth.isAdmin?.(user.email)) throw new Error("管理者帳號不需申請新增作品。");
     const title = String(input.title || "").trim();
     const synopsis = String(input.synopsis || "").trim();
     const titleType = input.titleType;

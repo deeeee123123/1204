@@ -1,8 +1,8 @@
 import { accessTypeLabels, endingOptions, hardExclusionOptions } from "./data/mock-data.js?v=title-requests-series-20261212";
 import { firebaseAuth, googleProvider, firestore } from "./firebase/firebase-client.js";
-import { FirebaseAuthService } from "./services/firebase-auth-service.js";
+import { FirebaseAuthService } from "./services/firebase-auth-service.js?v=auth-account-picker-20261212";
 import { FirebaseRepository } from "./services/firebase-repository.js?v=title-requests-series-20261212";
-import { CatalogService } from "./services/catalog-service.js?v=title-requests-series-20261212";
+import { CatalogService } from "./services/catalog-service.js?v=admin-request-picker-20261212";
 import { LocalRepository } from "./services/local-repository.js?v=title-requests-series-20261212";
 import { getRecommendations } from "./services/recommendation-engine.js?v=minimum-three-matches";
 
@@ -226,7 +226,8 @@ function renderCatalog() {
     '<a class="catalog-filter' + (selectedCategory === "all" ? " is-active" : "") + '" href="' + catalogUrl("all", query) + '"' + (selectedCategory === "all" ? ' aria-current="true"' : "") + '>全部 <span>' + publishedTitles.length + '</span></a>',
     ...availableTags.map(item => '<a class="catalog-filter' + (selectedCategory === item.id ? " is-active" : "") + '" href="' + catalogUrl(item.id, query) + '"' + (selectedCategory === item.id ? ' aria-current="true"' : "") + '>' + esc(item.name) + ' <span>' + categoryCount(item.id) + '</span></a>')
   ].join("");
-  return '<main class="page-content"><div class="page-heading page-heading-row"><div><p class="eyebrow">THE LIBRARY</p><h1>作品一覽</h1><p class="lead">瀏覽完整作品目錄，依分類挑選下一部想認識的故事。</p></div><a class="btn btn-secondary btn-small" href="#/title-request">＋ 申請新增作品</a></div>' +
+  return '<main class="page-content"><div class="page-heading page-heading-row"><div><p class="eyebrow">THE LIBRARY</p><h1>作品一覽</h1><p class="lead">瀏覽完整作品目錄，依分類挑選下一部想認識的故事。</p></div>' +
+    (!isAdmin() ? '<a class="btn btn-secondary btn-small" href="#/title-request">＋ 申請新增作品</a>' : '') + '</div>' +
     '<section class="catalog-tools"><form id="catalog-search-form" class="catalog-search" role="search"><label class="sr-only" for="catalog-query">搜尋作品</label><span class="home-search-icon" aria-hidden="true">⌕</span><input id="catalog-query" name="query" type="search" maxlength="80" value="' + esc(query) + '" placeholder="搜尋作品名稱、類型或劇情" autocomplete="off"><button class="btn btn-primary" type="submit">搜尋作品</button>' +
     (query ? '<a class="btn btn-quiet" href="' + catalogUrl(selectedCategory, "") + '">清除搜尋</a>' : "") + '</form>' +
     '<nav class="catalog-filters" aria-label="依作品分類篩選">' + categories + '</nav></section>' +
@@ -256,8 +257,8 @@ function renderPreferences() {
     '<section class="pref-section"><h2 class="section-title">個人標籤</h2><p class="section-note">私人標籤只影響你的探索；如想成為共用分類，可另外申請審核。</p>' +
     '<div class="chip-list">' + (privateTags.length ? privateTags.map(item => '<span class="personal-tag">' + esc(item.name) + '<button type="button" aria-label="移除 ' + esc(item.name) + '" data-action="remove-private-tag" data-id="' + esc(item.id) + '">×</button></span>').join("") : '<span class="small muted">尚未新增個人標籤。</span>') + '</div>' +
     '<div id="private-tag-form" class="inline-form"><label class="sr-only" for="new-private-tag">新增個人標籤</label><input id="new-private-tag" name="tagName" maxlength="20" placeholder="例如：慢熱、暖心收尾"><button class="btn btn-secondary btn-small" type="button" data-action="add-private-tag">＋ 新增個人標籤</button></div>' +
-    '<div class="button-row spacer-top"><a class="btn btn-secondary btn-small" href="#/category-request">申請成為共用分類</a>' +
-    (getUser() ? '<span class="small muted">我的申請：' + tagRequests.length + ' 件</span>' : '<span class="small muted">申請共用分類需先登入。</span>') + '</div></section>' +
+    (!isAdmin() ? '<div class="button-row spacer-top"><a class="btn btn-secondary btn-small" href="#/category-request">申請成為共用分類</a>' +
+    (getUser() ? '<span class="small muted">我的申請：' + tagRequests.length + ' 件</span>' : '<span class="small muted">申請共用分類需先登入。</span>') + '</div>' : '') + '</section>' +
     '<section class="pref-section"><h2 class="section-title">已訂閱的平台（可選）</h2><p class="section-note">先優先顯示目前可直接觀看的作品。</p><div class="chip-list">' +
     catalog.listPlatforms().map(item => chip(item.name, "selectedPlatforms", item.id, prefs.selectedPlatforms?.includes(item.id))).join("") + '</div>' +
     '<label class="check-line spacer-top"><input type="checkbox" name="onlySelectedPlatforms" ' + (prefs.onlySelectedPlatforms ? "checked" : "") + '> <span>只顯示所選平台有提供的作品</span></label></section>' +
@@ -321,6 +322,7 @@ function renderSaved() {
 }
 
 function renderTagRequest() {
+  if (isAdmin()) return renderPreferences();
   if (!getUser()) return '<main class="page-content"><div class="panel admin-editor"><p class="eyebrow">SHARED CATEGORIES</p><h1>申請共用分類</h1><p class="lead">登入後才能追蹤申請狀態；訪客的個人標籤仍留在目前瀏覽器。</p><button class="btn btn-primary" data-action="open-login">使用 Google 登入</button></div></main>';
   const requests = catalog.listTagRequests().filter(item => item.requester === getUser().email);
   return '<main class="page-content"><div class="page-heading"><p class="eyebrow">SHARED CATEGORIES</p><h1>申請共用分類</h1><p class="lead">提出你建立的個人標籤，讓管理者檢查後納入共用作品分類。</p></div>' +
@@ -332,6 +334,7 @@ function renderTagRequest() {
 }
 
 function renderTitleRequest() {
+  if (isAdmin()) return renderCatalog();
   if (!getUser()) return '<main class="page-content"><div class="panel admin-editor"><p class="eyebrow">TITLE SUGGESTION</p><h1>申請新增作品</h1><p class="lead">登入後即可填寫作品資料並送交管理者審核。</p><button class="btn btn-primary" data-action="open-login">使用 Google 登入</button></div></main>';
   const requests = catalog.listTitleRequests().filter(item => item.requester === getUser().email);
   const tags = catalog.listSharedTags().filter(item => item.status !== "archived");
