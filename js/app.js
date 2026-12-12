@@ -171,6 +171,13 @@ function getTitleReviewAverage(titleId) {
   return '<strong>' + average.toFixed(1) + '</strong><span>/ 10 · ' + reviews.length + ' 則評分</span>';
 }
 
+function getTitleReviewAverageValue(titleId) {
+  if (!getUser() || !state.loadedTitleReviews.has(titleId)) return null;
+  const reviews = catalog.listTitleReviews(titleId);
+  if (!reviews.length) return null;
+  return reviews.reduce((total, item) => total + Number(item.rating || 0), 0) / reviews.length;
+}
+
 function getFeaturedTitleReview(titleId, reviews) {
   if (!reviews.length) return null;
   const signature = JSON.stringify(reviews.map(review => [review.id, (review.likedBy || []).length, review.updatedAt || "", review.body || ""]).sort((a, b) => a[0].localeCompare(b[0])));
@@ -270,10 +277,11 @@ function renderRecommendations() {
     '</section>' + renderResultsAside() + '</div></main>';
 }
 
-function catalogUrl(category = "all", query = "") {
+function catalogUrl(category = "all", query = "", ratingSort = "") {
   const params = new URLSearchParams();
   if (category && category !== "all") params.set("category", category);
   if (query.trim()) params.set("q", query.trim());
+  if (ratingSort === "desc" || ratingSort === "asc") params.set("ratingSort", ratingSort);
   const encodedParams = params.toString();
   return "#/catalog" + (encodedParams ? "?" + encodedParams : "");
 }
@@ -282,6 +290,7 @@ function renderCatalog() {
   const params = routeQuery();
   const query = (params.get("q") || "").trim();
   const selectedCategory = params.get("category") || "all";
+  const ratingSort = ["desc", "asc"].includes(params.get("ratingSort")) ? params.get("ratingSort") : "";
   const availableTags = catalog.listSharedTags().filter(item => item.status !== "archived");
   const availablePlatforms = catalog.listPlatforms();
   const publishedTitles = catalog.listTitles().filter(title => title.status === "published");
@@ -295,17 +304,28 @@ function renderCatalog() {
   };
   const matchesCategory = title => selectedCategory === "all" || (title.sharedTagIds || []).includes(selectedCategory);
   const visibleTitles = publishedTitles.filter(title => matchesCategory(title) && matchesQuery(title));
+  if (ratingSort) {
+    visibleTitles.sort((left, right) => {
+      const leftAverage = getTitleReviewAverageValue(left.id);
+      const rightAverage = getTitleReviewAverageValue(right.id);
+      if (leftAverage === null && rightAverage !== null) return 1;
+      if (rightAverage === null && leftAverage !== null) return -1;
+      if (leftAverage === null && rightAverage === null) return 0;
+      return ratingSort === "desc" ? rightAverage - leftAverage : leftAverage - rightAverage;
+    });
+  }
   const categoryCount = tagId => publishedTitles.filter(title => (title.sharedTagIds || []).includes(tagId)).length;
   const categories = [
-    '<a class="catalog-filter' + (selectedCategory === "all" ? " is-active" : "") + '" href="' + catalogUrl("all", query) + '"' + (selectedCategory === "all" ? ' aria-current="true"' : "") + '>全部 <span>' + publishedTitles.length + '</span></a>',
-    ...availableTags.map(item => '<a class="catalog-filter' + (selectedCategory === item.id ? " is-active" : "") + '" href="' + catalogUrl(item.id, query) + '"' + (selectedCategory === item.id ? ' aria-current="true"' : "") + '>' + esc(item.name) + ' <span>' + categoryCount(item.id) + '</span></a>')
+    '<a class="catalog-filter' + (selectedCategory === "all" ? " is-active" : "") + '" href="' + catalogUrl("all", query, ratingSort) + '"' + (selectedCategory === "all" ? ' aria-current="true"' : "") + '>全部 <span>' + publishedTitles.length + '</span></a>',
+    ...availableTags.map(item => '<a class="catalog-filter' + (selectedCategory === item.id ? " is-active" : "") + '" href="' + catalogUrl(item.id, query, ratingSort) + '"' + (selectedCategory === item.id ? ' aria-current="true"' : "") + '>' + esc(item.name) + ' <span>' + categoryCount(item.id) + '</span></a>')
   ].join("");
+  const sortLabel = !getUser() ? "登入後依評分排序" : ratingSort === "desc" ? "評分：高 → 低" : ratingSort === "asc" ? "評分：低 → 高" : "依評分排序";
   return '<main class="page-content"><div class="page-heading page-heading-row"><div><p class="eyebrow">THE LIBRARY</p><h1>作品一覽</h1><p class="lead">瀏覽完整作品目錄，依分類挑選下一部想認識的故事。</p></div>' +
     (!isAdmin() ? '<a class="btn btn-secondary btn-small" href="#/title-request">＋ 申請新增作品</a>' : '') + '</div>' +
     '<section class="catalog-tools"><form id="catalog-search-form" class="catalog-search" role="search"><label class="sr-only" for="catalog-query">搜尋作品</label><span class="home-search-icon" aria-hidden="true">⌕</span><input id="catalog-query" name="query" type="search" maxlength="80" value="' + esc(query) + '" placeholder="搜尋作品名稱、類型或劇情" autocomplete="off"><button class="btn btn-primary" type="submit">搜尋作品</button>' +
-    (query ? '<a class="btn btn-quiet" href="' + catalogUrl(selectedCategory, "") + '">清除搜尋</a>' : "") + '</form>' +
+    (query ? '<a class="btn btn-quiet" href="' + catalogUrl(selectedCategory, "", ratingSort) + '">清除搜尋</a>' : "") + '</form>' +
     '<nav class="catalog-filters" aria-label="依作品分類篩選">' + categories + '</nav></section>' +
-    '<div class="results-heading catalog-results-heading"><div><h2>' + (selectedCategory === "all" ? "所有上架作品" : esc(tagById.get(selectedCategory)?.name || "分類作品")) + '</h2><p>' + visibleTitles.length + ' 部作品' + (query ? '符合「' + esc(query) + '」' : "") + '</p></div></div>' +
+    '<div class="results-heading catalog-results-heading"><div><h2>' + (selectedCategory === "all" ? "所有上架作品" : esc(tagById.get(selectedCategory)?.name || "分類作品")) + '</h2><p>' + visibleTitles.length + ' 部作品' + (query ? '符合「' + esc(query) + '」' : "") + '</p></div><div class="catalog-sort-control"><button class="btn btn-secondary btn-small" data-action="toggle-catalog-rating-sort" aria-pressed="' + Boolean(ratingSort) + '">' + sortLabel + '</button><small>' + (getUser() ? "無評分作品列於最後" : "登入後可查看使用者評分") + '</small></div></div>' +
     (visibleTitles.length ? '<div class="result-grid catalog-grid">' + visibleTitles.map(title => renderMovieCard(title, { sharedTags: availableTags, platforms: availablePlatforms })).join("") + '</div>' :
       '<div class="empty-state"><h2>沒有找到符合的作品</h2><p>試試其他關鍵字，或切換作品分類。</p><a class="btn btn-secondary" href="' + catalogUrl("all", "") + '">顯示全部作品</a></div>') +
     '</main>';
@@ -757,6 +777,16 @@ app.addEventListener("click", async event => {
     notify("已登出。訪客資料仍留在這台瀏覽器。");
     return render();
   }
+  if (action === "toggle-catalog-rating-sort") {
+    if (!getUser()) return showLogin();
+    const params = routeQuery();
+    const currentSort = params.get("ratingSort") || "";
+    const nextSort = currentSort === "desc" ? "asc" : currentSort === "asc" ? "" : "desc";
+    const category = params.get("category") || "all";
+    const query = params.get("q") || "";
+    location.hash = catalogUrl(category, query, nextSort);
+    return;
+  }
   if (action === "toggle-favorite" || action === "toggle-watched") {
     await toggleInteraction(id, action === "toggle-favorite" ? "favorite" : "watched");
     notify(action === "toggle-favorite" ? "已更新收藏清單。" : "已更新看過狀態。");
@@ -900,7 +930,8 @@ app.addEventListener("submit", async event => {
   try {
     if (formId === "catalog-search-form") {
       const category = routePath() === "catalog" ? (routeQuery().get("category") || "all") : "all";
-      location.hash = catalogUrl(category, String(data.get("query") || ""));
+      const ratingSort = routePath() === "catalog" ? (routeQuery().get("ratingSort") || "") : "";
+      location.hash = catalogUrl(category, String(data.get("query") || ""), ratingSort);
       return;
     }
     if (formId === "prefs-form") {
