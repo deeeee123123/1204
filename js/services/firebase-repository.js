@@ -8,7 +8,7 @@ import {
   where,
   writeBatch
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-import { defaultPreferences, mergeSeedCatalog } from "../data/mock-data.js";
+import { defaultPreferences, mergeSeedCatalog } from "../data/mock-data.js?v=catalog-78-lgbtq";
 
 const clone = value => JSON.parse(JSON.stringify(value));
 const defaultProfile = () => ({ preferences: clone(defaultPreferences), interactions: {}, privateTags: [] });

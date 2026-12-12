@@ -1,9 +1,9 @@
-import { accessTypeLabels, endingOptions, hardExclusionOptions } from "./data/mock-data.js";
+import { accessTypeLabels, endingOptions, hardExclusionOptions } from "./data/mock-data.js?v=catalog-78-lgbtq";
 import { firebaseAuth, googleProvider, firestore } from "./firebase/firebase-client.js";
 import { FirebaseAuthService } from "./services/firebase-auth-service.js";
-import { FirebaseRepository } from "./services/firebase-repository.js";
+import { FirebaseRepository } from "./services/firebase-repository.js?v=catalog-78-lgbtq";
 import { CatalogService } from "./services/catalog-service.js";
-import { LocalRepository } from "./services/local-repository.js";
+import { LocalRepository } from "./services/local-repository.js?v=catalog-78-lgbtq";
 import { getRecommendations } from "./services/recommendation-engine.js?v=minimum-three-matches";
 
 const app = document.querySelector("#app");

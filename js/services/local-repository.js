@@ -1,4 +1,4 @@
-import { defaultPreferences, mergeSeedCatalog, ownerEmail, platforms, seedTitles, sharedTags } from "../data/mock-data.js";
+import { defaultPreferences, mergeSeedCatalog, ownerEmail, platforms, seedTitles, sharedTags } from "../data/mock-data.js?v=catalog-78-lgbtq";
 
 const STORAGE_KEY = "muse-picks-demo-v1";
 
