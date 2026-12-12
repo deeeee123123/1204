@@ -111,7 +111,7 @@ function renderFooter() {
 
 function renderWelcome() {
   const result = getRecommendations(catalog.listTitles(), profile().preferences, profile().interactions, 3);
-  const preview = result.items.slice(0, 3).map(renderMovieCard).join("");
+  const preview = result.items.slice(0, 3).map(title => renderMovieCard(title)).join("");
   return '<main class="page-content">' +
     '<section class="hero"><div class="hero-copy"><p class="eyebrow">YOUR NEXT STORY</p><h1>今晚，挑一部<br>真正對味的。</h1>' +
     '<p class="lead">先用幾個偏好整理出可能合適的作品，再看推薦理由、觀眾心得與合法觀看方式。</p>' +
@@ -128,7 +128,9 @@ function renderWelcome() {
     '<div class="result-grid">' + preview + '</div></section></main>';
 }
 
-function renderMovieCard(title, sharedTags = catalog.listSharedTags(), platforms = catalog.listPlatforms()) {
+function renderMovieCard(title, context = {}) {
+  const sharedTags = Array.isArray(context?.sharedTags) ? context.sharedTags : catalog.listSharedTags();
+  const platforms = Array.isArray(context?.platforms) ? context.platforms : catalog.listPlatforms();
   const p = profile();
   const interaction = p.interactions?.[title.id] || {};
   const availability = (title.availability || []).find(item => item.status === "confirmed");
@@ -183,7 +185,7 @@ function renderResultsAside() {
 function renderRecommendations() {
   const p = profile();
   const result = getRecommendations(catalog.listTitles(), p.preferences, p.interactions, 5);
-  const cards = result.items.map(renderMovieCard).join("");
+  const cards = result.items.map(title => renderMovieCard(title)).join("");
   return '<main class="page-content"><div class="page-heading page-heading-row"><div><p class="eyebrow">YOUR NEXT STORY</p><h1>今晚，挑一部真正對味的。</h1><p class="lead">依照你的喜好，先整理出幾部值得認識的作品。每一部都附上推薦理由與觀看方式。</p></div>' +
     '<div class="button-row"><a class="btn btn-secondary btn-small" href="#/preferences">快速探索 · 少一點盲猜</a></div></div>' +
     renderSummary() +
@@ -229,7 +231,7 @@ function renderCatalog() {
     (query ? '<a class="btn btn-quiet" href="' + catalogUrl(selectedCategory, "") + '">清除搜尋</a>' : "") + '</form>' +
     '<nav class="catalog-filters" aria-label="依作品分類篩選">' + categories + '</nav></section>' +
     '<div class="results-heading catalog-results-heading"><div><h2>' + (selectedCategory === "all" ? "所有上架作品" : esc(tagById.get(selectedCategory)?.name || "分類作品")) + '</h2><p>' + visibleTitles.length + ' 部作品' + (query ? '符合「' + esc(query) + '」' : "") + '</p></div></div>' +
-    (visibleTitles.length ? '<div class="result-grid catalog-grid">' + visibleTitles.map(title => renderMovieCard(title, availableTags, availablePlatforms)).join("") + '</div>' :
+    (visibleTitles.length ? '<div class="result-grid catalog-grid">' + visibleTitles.map(title => renderMovieCard(title, { sharedTags: availableTags, platforms: availablePlatforms })).join("") + '</div>' :
       '<div class="empty-state"><h2>沒有找到符合的作品</h2><p>試試其他關鍵字，或切換作品分類。</p><a class="btn btn-secondary" href="' + catalogUrl("all", "") + '">顯示全部作品</a></div>') +
     '</main>';
 }
@@ -486,7 +488,12 @@ function renderLoginModal() {
 }
 
 function render() {
-  app.innerHTML = '<div class="app-shell">' + renderHeader() + renderDemoBanner() + renderRoute() + renderFooter() + '</div>' + renderLoginModal();
+  try {
+    app.innerHTML = '<div class="app-shell">' + renderHeader() + renderDemoBanner() + renderRoute() + renderFooter() + '</div>' + renderLoginModal();
+  } catch (error) {
+    console.error("幕選頁面渲染失敗", error);
+    app.innerHTML = '<main class="page-content"><section class="panel"><h1>頁面載入遇到問題</h1><p class="small muted">請重新整理頁面再試一次；如果問題持續，請回報給管理者。</p><a class="btn btn-secondary" href="#/welcome">回到首頁</a></section></main>';
+  }
 }
 
 async function toggleInteraction(titleId, key) {
