@@ -1,7 +1,7 @@
 import { accessTypeLabels, endingOptions, hardExclusionOptions } from "./data/mock-data.js?v=catalog-78-lgbtq";
 import { firebaseAuth, googleProvider, firestore } from "./firebase/firebase-client.js";
 import { FirebaseAuthService } from "./services/firebase-auth-service.js";
-import { FirebaseRepository } from "./services/firebase-repository.js?v=catalog-78-lgbtq";
+import { FirebaseRepository } from "./services/firebase-repository.js?v=startup-fallback-20261212";
 import { CatalogService } from "./services/catalog-service.js";
 import { LocalRepository } from "./services/local-repository.js?v=catalog-78-lgbtq";
 import { getRecommendations } from "./services/recommendation-engine.js?v=minimum-three-matches";
@@ -11,9 +11,25 @@ const toastRoot = document.querySelector("#toast-root");
 app.innerHTML = '<main class="page-content"><section class="panel"><h1>正在連線幕選服務…</h1><p class="small muted">正在載入 Firebase 與作品資料。</p></section></main>';
 const guestRepository = new LocalRepository();
 const repository = new FirebaseRepository(firestore, guestRepository);
-await repository.initialize();
+const waitForStartup = async (promise, timeoutMs) => {
+  let timer;
+  const ready = await Promise.race([
+    promise.then(() => true, () => false),
+    new Promise(resolve => { timer = window.setTimeout(() => resolve(false), timeoutMs); })
+  ]);
+  window.clearTimeout(timer);
+  return ready;
+};
+const repositoryInitialization = repository.initialize();
+repositoryInitialization.then(() => window.dispatchEvent(new CustomEvent("repository-state-updated")));
 const auth = new FirebaseAuthService(firebaseAuth, googleProvider, repository);
-await auth.ready;
+const [repositoryReady, authReady] = await Promise.all([
+  waitForStartup(repositoryInitialization, 4000),
+  waitForStartup(auth.ready, 4000)
+]);
+if (!repositoryReady || !authReady) {
+  repository.connectionError ||= new Error("Firebase 回應時間較長，已先載入本機示範資料。");
+}
 const catalog = new CatalogService(repository, auth);
 const state = { modal: null, editingTitleId: null, editingTagId: null, toastTimer: null };
 
@@ -85,7 +101,7 @@ function renderHeader() {
 }
 
 function renderDemoBanner() {
-  if (repository.connectionError) return '<div class="demo-banner"><strong>Firebase 連線待確認</strong><span>目前顯示作品示範資料；登入或儲存失敗時，請檢查 Firebase Authentication、Firestore 安全規則與網路連線。</span></div>';
+  if (repository.connectionError) return '<div class="demo-banner"><strong>Firebase 連線待確認</strong><span>目前先以本機示範資料提供瀏覽；Firebase 恢復回應後，重新整理即可載入雲端資料。</span></div>';
   return '<div class="demo-banner"><strong>作品示範資料</strong><span>作品、心得摘要與平台供應資訊為示範內容，並非即時或實際授權資訊。</span></div>';
 }
 
@@ -727,6 +743,7 @@ app.addEventListener("submit", async event => {
 
 window.addEventListener("hashchange", applyHashRouting);
 window.addEventListener("auth-state-updated", render);
+window.addEventListener("repository-state-updated", render);
 window.addEventListener("keydown", event => {
   if (event.key === "Escape" && state.modal) { state.modal = null; render(); }
 });

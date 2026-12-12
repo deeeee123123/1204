@@ -36,14 +36,22 @@ export class FirebaseRepository {
     this.activeUid = null;
     this.activeEmail = null;
     this.catalogExists = false;
+    this.catalogReadCompleted = false;
     this.catalogNeedsSeedSync = false;
+    this.initializationPromise = null;
     this.connectionError = null;
     this.authStateLoaded = false;
   }
 
-  async initialize() {
+  initialize() {
+    if (!this.initializationPromise) this.initializationPromise = this.loadCatalog();
+    return this.initializationPromise;
+  }
+
+  async loadCatalog() {
     try {
       const snapshot = await getDoc(doc(this.firestore, "catalog", "current"));
+      this.catalogReadCompleted = true;
       this.catalogExists = snapshot.exists();
       if (this.catalogExists) {
         const storedCatalog = snapshot.data();
@@ -52,12 +60,14 @@ export class FirebaseRepository {
           || this.catalog.sharedTags.length !== (storedCatalog.sharedTags || []).length
           || this.catalog.platforms.length !== (storedCatalog.platforms || []).length;
       }
+      this.connectionError = null;
     } catch (error) {
       this.connectionError = error;
     }
   }
 
   async attachUser(user) {
+    if (this.initializationPromise) await this.initializationPromise;
     this.authStateLoaded = false;
     this.activeUid = user?.uid || null;
     this.activeEmail = user?.email?.trim().toLowerCase() || null;
@@ -114,10 +124,11 @@ export class FirebaseRepository {
     }
 
     if (this.role) {
-      if (!this.catalogExists) {
+      if (this.catalogReadCompleted && !this.catalogExists) {
         await setDoc(doc(this.firestore, "catalog", "current"), clean(this.catalog));
         this.catalogExists = true;
-      } else if (this.catalogNeedsSeedSync) {
+        this.catalogNeedsSeedSync = false;
+      } else if (this.catalogReadCompleted && this.catalogNeedsSeedSync) {
         await setDoc(doc(this.firestore, "catalog", "current"), clean(this.catalog));
         this.catalogNeedsSeedSync = false;
       }
