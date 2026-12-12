@@ -26,10 +26,10 @@ const clean = value => {
 const rows = snapshot => snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
 
 export class FirebaseRepository {
-  constructor(firestore, guestRepository) {
+  constructor(firestore, localCatalogRepository) {
     this.firestore = firestore;
-    this.guestRepository = guestRepository;
-    this.catalog = guestRepository.getCatalog();
+    this.localCatalogRepository = localCatalogRepository;
+    this.catalog = localCatalogRepository.getCatalog();
     this.profiles = new Map();
     this.tagRequests = [];
     this.titleTagRequests = [];
@@ -90,6 +90,7 @@ export class FirebaseRepository {
       this.authStateLoaded = true;
       return;
     }
+    if (!this.catalogReadCompleted) await this.loadCatalog();
 
     const profileRef = doc(this.firestore, "users", user.uid);
     const profileSnapshot = await getDoc(profileRef);
@@ -184,16 +185,21 @@ export class FirebaseRepository {
     return this.catalog;
   }
 
-  getProfile(identity = "guest") {
-    if (identity === "guest") return this.guestRepository.getProfile("guest");
-    const uid = identity.replace(/^user:/, "");
+  getProfile(identity) {
+    const uid = this.requireActiveProfile(identity);
     return clone(this.profiles.get(uid) || defaultProfile());
   }
   async saveProfile(identity, profile) {
-    if (identity === "guest") return this.guestRepository.saveProfile("guest", profile);
-    const uid = identity.replace(/^user:/, "");
+    const uid = this.requireActiveProfile(identity);
     await setDoc(doc(this.firestore, "users", uid), clean(profile));
     this.profiles.set(uid, clone(profile));
+  }
+  requireActiveProfile(identity) {
+    const uid = String(identity || "").replace(/^user:/, "");
+    if (!this.activeUid || uid !== this.activeUid) {
+      throw new Error("請先使用 Google 帳號登入後再存取個人資料。");
+    }
+    return uid;
   }
 
   getSessionEmail() { return this.activeEmail; }
@@ -364,5 +370,5 @@ export class FirebaseRepository {
     await batch.commit();
     this.auditLog = clone(items);
   }
-  reset() { this.guestRepository.reset(); }
+  reset() { this.localCatalogRepository.reset(); }
 }

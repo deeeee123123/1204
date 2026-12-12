@@ -890,3 +890,8 @@ body {
   .hero-art { border-radius: 5px; }
   .poster-art::before { inset: 9px; }
 }
+.login-required { min-height: min(720px, calc(100vh - 140px)); display: grid; place-items: center; }
+.login-required-card { width: min(560px, 100%); padding: clamp(28px, 6vw, 54px); text-align: center; }
+.login-required-card .brand-mark { display: grid; width: 54px; height: 54px; margin: 0 auto 18px; place-items: center; }
+.login-required-card h1 { margin: 0 0 12px; }
+.login-required-card .btn { margin-top: 10px; }

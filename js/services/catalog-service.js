@@ -376,12 +376,14 @@ export class CatalogService {
   }
 
   submitReport(report) {
+    const user = this.auth.currentUser();
+    if (!user?.email) throw new Error("提交資料回報前，請先登入 Google 帳號。");
     return this.repository.addReport({
       ...report,
       id: "report-" + crypto.randomUUID(),
       status: "pending",
       createdAt: new Date().toISOString(),
-      reporter: this.auth.currentUser()?.email || "訪客"
+      reporter: user.email
     });
   }
 

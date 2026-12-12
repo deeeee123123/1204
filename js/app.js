@@ -9,8 +9,8 @@ import { getRecommendations } from "./services/recommendation-engine.js?v=minimu
 const app = document.querySelector("#app");
 const toastRoot = document.querySelector("#toast-root");
 app.innerHTML = '<main class="page-content"><section class="panel"><h1>正在連線幕選服務…</h1><p class="small muted">正在載入 Firebase 與作品資料。</p></section></main>';
-const guestRepository = new LocalRepository();
-const repository = new FirebaseRepository(firestore, guestRepository);
+const localCatalogRepository = new LocalRepository();
+const repository = new FirebaseRepository(firestore, localCatalogRepository);
 const waitForStartup = async (promise, timeoutMs) => {
   let timer;
   const ready = await Promise.race([
@@ -49,7 +49,11 @@ const routePath = () => decodeURIComponent((location.hash.replace(/^#\/?/, "") |
 const routeQuery = () => new URLSearchParams(location.hash.includes("?") ? location.hash.slice(location.hash.indexOf("?") + 1) : "");
 const go = path => { location.hash = "/" + path.replace(/^\//, ""); };
 const getUser = () => auth.currentUser();
-const identity = () => getUser() ? "user:" + getUser().uid : "guest";
+const identity = () => {
+  const user = getUser();
+  if (!user?.uid) throw new Error("請先使用 Google 帳號登入。");
+  return "user:" + user.uid;
+};
 const profile = () => catalog.getProfile(identity());
 const saveProfile = value => catalog.saveProfile(identity(), value);
 const isAdmin = () => Boolean(getUser() && auth.isAdmin(getUser().email));
@@ -103,9 +107,9 @@ function renderHeader() {
     '<a class="nav-link" href="#/saved" ' + (isCurrent("saved") ? 'aria-current="page"' : "") + '>稍後想看 <span class="small"> ' + savedCount + '</span></a>' +
     (isAdmin() ? '<a class="nav-link" href="#/admin" ' + (isCurrent("admin") ? 'aria-current="page"' : "") + '>管理後台</a>' : "") +
     '</nav>' +
-    '<div class="header-actions"><span class="session-label"><i class="session-dot ' + (user ? "signed" : "") + '"></i>' + (user ? esc(user.email) : "訪客體驗") + '</span>' +
+    '<div class="header-actions"><span class="session-label"><i class="session-dot ' + (user ? "signed" : "") + '"></i>' + (user ? esc(user.email) : "尚未登入") + '</span>' +
     (user ? '<button class="btn btn-secondary btn-small" data-action="sign-out">登出</button>' :
-      '<button class="btn btn-secondary" data-action="open-login">登入以同步</button>') +
+      '<button class="btn btn-secondary" data-action="open-login">使用 Google 登入</button>') +
     '</div></header>';
 }
 
@@ -127,7 +131,7 @@ function renderWelcome() {
     '<div class="button-row"><button class="btn btn-primary" data-action="start-exploring">開始探索 <span aria-hidden="true">→</span></button>' +
     '<a class="btn btn-secondary" href="#/recommendations">看看推薦</a></div>' +
     '<form id="catalog-search-form" class="home-search" role="search"><label class="sr-only" for="home-catalog-query">搜尋作品</label><span class="home-search-icon" aria-hidden="true">⌕</span><input id="home-catalog-query" name="query" type="search" maxlength="80" placeholder="搜尋作品名稱、類型或劇情" autocomplete="off"><button class="btn btn-primary" type="submit">搜尋</button></form>' +
-    '<p class="small muted spacer-top">訪客也能開始；登入後的資料會另外保存，不會匯入訪客內容。</p></div>' +
+    '<p class="small muted spacer-top">登入後，偏好、收藏與回饋會保存至你的帳號，並可在其他裝置繼續使用。</p></div>' +
     '<div class="hero-art" role="img" aria-label="以海岸與月色呈現的故事封面示意"><span class="hero-art-label">每個故事，都有自己的時區</span></div></section>' +
     '<section class="feature-strip" aria-label="探索流程">' +
     '<article class="feature-card"><span class="feature-number">01</span><strong>選擇偏好</strong><p>類型、片長與結局走向可選擇或略過。</p></article>' +
@@ -365,7 +369,7 @@ function renderPreferences() {
     '<div class="steps-list"><div class="step-row"><span class="step-number">01</span><span><strong>選擇偏好</strong><small>類型、片長、結局走向都可略過；每部推薦至少符合 3 項，偏好不足 3 項時須全部符合。</small></span></div>' +
     '<div class="step-row"><span class="step-number">02</span><span><strong>加入避雷</strong><small>明確不想看的元素會直接排除。</small></span></div>' +
     '<div class="step-row"><span class="step-number">03</span><span><strong>回饋結果</strong><small>看過或不合喜好會調整之後的推薦。</small></span></div></div></section>' +
-    '<section class="alert-note"><strong>訪客與登入資料分開保存</strong>登入不會合併訪客偏好。訪客資料留在這台瀏覽器。</section></aside></div></main>';
+    '<section class="alert-note"><strong>帳號資料獨立保存</strong>偏好與互動依 Google 帳號分開保存，使用同一帳號即可跨裝置繼續。</section></aside></div></main>';
 }
 
 function renderDetail(id) {
@@ -488,16 +492,13 @@ function renderSaved() {
       '<div class="saved-actions"><a class="btn btn-secondary btn-small" href="#/detail/' + encodeURIComponent(title.id) + '">查看作品</a>' +
       '<button class="btn btn-quiet btn-small" data-action="toggle-watched" data-id="' + esc(title.id) + '">看過了</button>' +
       '<button class="btn btn-quiet btn-small" data-action="toggle-favorite" data-id="' + esc(title.id) + '">移除</button></div></article>').join("") + '</div>' :
-      '<div class="empty-state"><div class="icon" aria-hidden="true">♡</div><h2>' + (getUser() ? '這個登入帳號的清單是空的' : '清單還是空的') + '</h2><p>' + (getUser()
-        ? '訪客模式的收藏會留在這台瀏覽器，不會合併到登入帳號。若你先前以訪客身分收藏，可以登出後查看。'
-        : '遇到有興趣的作品時，按「收藏」就會放在這裡。') + '</p><div class="button-row" style="justify-content:center"><a class="btn btn-primary" href="#/recommendations">探索推薦</a>' +
-        (getUser() ? '<button class="btn btn-secondary" data-action="sign-out">登出並查看訪客收藏</button>' : '') + '</div></div>') +
+      '<div class="empty-state"><div class="icon" aria-hidden="true">♡</div><h2>這個登入帳號的清單是空的</h2><p>遇到有興趣的作品時，按「收藏」就會放在這裡；同一帳號可在其他裝置查看。</p><div class="button-row" style="justify-content:center"><a class="btn btn-primary" href="#/recommendations">探索推薦</a></div></div>') +
     '</main>';
 }
 
 function renderTagRequest() {
   if (isAdmin()) return renderPreferences();
-  if (!getUser()) return '<main class="page-content"><div class="panel admin-editor"><p class="eyebrow">SHARED CATEGORIES</p><h1>申請共用分類</h1><p class="lead">登入後才能追蹤申請狀態；訪客的個人標籤仍留在目前瀏覽器。</p><button class="btn btn-primary" data-action="open-login">使用 Google 登入</button></div></main>';
+  if (!getUser()) return '<main class="page-content"><div class="panel admin-editor"><p class="eyebrow">SHARED CATEGORIES</p><h1>申請共用分類</h1><p class="lead">請先使用 Google 帳號登入後再提出申請。</p><button class="btn btn-primary" data-action="google-sign-in">使用 Google 登入</button></div></main>';
   const requests = catalog.listTagRequests().filter(item => item.requester === getUser().email);
   return '<main class="page-content"><div class="page-heading"><p class="eyebrow">SHARED CATEGORIES</p><h1>申請共用分類</h1><p class="lead">提出你建立的個人標籤，讓管理者檢查後納入共用作品分類。</p></div>' +
     '<div class="prefs-layout"><section class="panel"><form id="tag-request-form" class="form-grid">' +
@@ -716,13 +717,22 @@ function renderRoute() {
 function renderLoginModal() {
   if (state.modal !== "login") return "";
   return '<div class="modal-backdrop" data-action="backdrop-close"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="login-title">' +
-    '<div class="modal-head"><div><p class="eyebrow">ACCOUNT SYNC</p><h2 id="login-title">登入以同步</h2><p class="small muted">使用 Google 帳號登入；訪客資料與帳號資料分開保存，不會合併。</p></div><button class="icon-button" data-action="close-modal" aria-label="關閉">×</button></div>' +
+    '<div class="modal-head"><div><p class="eyebrow">ACCOUNT REQUIRED</p><h2 id="login-title">登入以繼續使用</h2><p class="small muted">此網站需使用 Google 帳號登入。登入後只會載入這個帳號的資料。</p></div><button class="icon-button" data-action="close-modal" aria-label="關閉">×</button></div>' +
     '<div class="modal-actions"><button class="btn btn-secondary" type="button" data-action="close-modal">取消</button><button class="btn btn-primary" type="button" data-action="google-sign-in">使用 Google 登入</button></div></section></div>';
+}
+
+function renderLoginRequired() {
+  return '<main class="page-content login-required"><section class="panel login-required-card"><span class="brand-mark">幕</span><p class="eyebrow">ACCOUNT REQUIRED</p><h1>登入後開始探索</h1>' +
+    '<p class="lead">幕選需使用 Google 帳號登入。登入後即可瀏覽作品、設定偏好並保存你的收藏與回饋。</p>' +
+    '<button class="btn btn-primary" data-action="google-sign-in">使用 Google 登入</button>' +
+    '<p class="small muted spacer-top">每次登入都可選擇 Google 帳號；不同帳號的資料彼此獨立。</p></section></main>';
 }
 
 function render() {
   try {
-    app.innerHTML = '<div class="app-shell">' + renderHeader() + renderDemoBanner() + renderRoute() + renderFooter() + '</div>' + renderLoginModal();
+    app.innerHTML = getUser()
+      ? '<div class="app-shell">' + renderHeader() + renderDemoBanner() + renderRoute() + renderFooter() + '</div>' + renderLoginModal()
+      : renderLoginRequired();
     ensureTitleReviewsLoaded([...app.querySelectorAll(".movie-card[data-title-id]")].map(card => card.dataset.titleId));
   } catch (error) {
     console.error("幕選頁面渲染失敗", error);
@@ -769,7 +779,7 @@ app.addEventListener("click", async event => {
     try {
       await auth.signIn();
       state.modal = null;
-      notify("Google 登入成功。訪客資料仍保持分開。");
+      notify("Google 登入成功。已載入此帳號的資料。");
       render();
     } catch (error) { notify(error.message || "Google 登入失敗，請再試一次。", true); }
     return;
@@ -778,7 +788,7 @@ app.addEventListener("click", async event => {
   if (action === "backdrop-close" && event.target === target) { state.modal = null; return render(); }
   if (action === "sign-out") {
     await auth.signOut();
-    notify("已登出。訪客資料仍留在這台瀏覽器。");
+    notify("已登出。再次使用幕選前請先登入 Google 帳號。");
     return render();
   }
   if (action === "toggle-catalog-rating-sort") {

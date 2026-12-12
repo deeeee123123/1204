@@ -1,6 +1,6 @@
 # 幕選
 
-本專案以 HTML、CSS 與原生 JavaScript ES Modules 實作。Google 登入與 Firestore 使用 Firebase Web SDK；訪客偏好仍留在目前瀏覽器，登入帳號資料依 Firebase UID 分開保存，不會匯入訪客內容。作品目錄目前有 78 部固定的模擬作品，包含「LGBTQ+」共用分類；沒有連接外部 AI 或作品資料 API。
+本專案以 HTML、CSS 與原生 JavaScript ES Modules 實作。網站所有功能都需要先以 Google 帳號登入；登入與 Firestore 使用 Firebase Web SDK，帳號資料依 Firebase UID 分開保存並跨裝置同步。登出後會回到登入入口，不提供訪客瀏覽或操作。作品目錄目前有 78 部固定的模擬作品，包含「LGBTQ+」共用分類；沒有連接外部 AI 或作品資料 API。
 
 ## 本機啟動
 
@@ -14,7 +14,7 @@
 
 專案已註冊 Firebase 網頁應用，Firestore 建立於 `asia-east1`。Google 登入已在 Firebase Console 啟用，授權網域包含 `deeeee123123.github.io`，Firestore 安全規則亦已發佈。登入及雲端資料功能需由已授權網域開啟網站。
 
-`firestore.rules` 是安全規則範本，Console 中已發佈的規則以系統擁有者實際 Google 帳號為準。若日後要從程式庫重新發佈規則，請先將 `REPLACE_WITH_OWNER_EMAIL` 換成擁有者信箱；請勿將私人信箱提交至程式庫。
+`firestore.rules` 是安全規則範本，作品目錄讀取及所有個人資料操作都要求已登入；Console 中已發佈的規則以系統擁有者實際 Google 帳號為準。若日後要從程式庫重新發佈規則，請先將 `REPLACE_WITH_OWNER_EMAIL` 換成擁有者信箱；請勿將私人信箱提交至程式庫。
 
 資料模型：
 
