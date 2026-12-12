@@ -115,6 +115,59 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /titleReviews/{reviewId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && !isAdmin()
+        && request.resource.data.keys().hasOnly([
+          'id', 'titleId', 'titleName', 'authorUid', 'authorName', 'rating',
+          'body', 'likedBy', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.id == reviewId
+        && request.resource.data.titleId is string
+        && request.resource.data.titleId.matches('^[A-Za-z0-9_-]{1,128}$')
+        && request.resource.data.id == 'review-' + request.resource.data.titleId + '-' + request.auth.uid
+        && request.resource.data.titleName is string
+        && request.resource.data.titleName.size() > 0
+        && request.resource.data.titleName.size() <= 100
+        && request.resource.data.authorUid == request.auth.uid
+        && request.resource.data.authorName == '使用者'
+        && request.resource.data.rating is int
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 10
+        && request.resource.data.body is string
+        && request.resource.data.body.size() >= 5
+        && request.resource.data.body.size() <= 600
+        && request.resource.data.likedBy is list
+        && request.resource.data.likedBy.size() == 0
+        && request.resource.data.createdAt is string
+        && request.resource.data.updatedAt == request.resource.data.createdAt;
+      allow update: if (
+          signedIn()
+          && !isAdmin()
+          && resource.data.authorUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rating', 'body', 'updatedAt'])
+          && request.resource.data.rating is int
+          && request.resource.data.rating >= 1
+          && request.resource.data.rating <= 10
+          && request.resource.data.body is string
+          && request.resource.data.body.size() >= 5
+          && request.resource.data.body.size() <= 600
+          && request.resource.data.updatedAt is string
+        ) || (
+          signedIn()
+          && !isAdmin()
+          && resource.data.authorUid != request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likedBy'])
+          && resource.data.likedBy is list
+          && request.resource.data.likedBy is list
+          && request.resource.data.likedBy.toSet().difference(resource.data.likedBy.toSet()).hasOnly([request.auth.uid])
+          && resource.data.likedBy.toSet().difference(request.resource.data.likedBy.toSet()).hasOnly([request.auth.uid])
+        );
+      allow delete: if isAdmin()
+        || (signedIn() && !isAdmin() && resource.data.authorUid == request.auth.uid);
+    }
+
     match /titleRequests/{requestId} {
       allow create: if signedIn()
         && !isAdmin()

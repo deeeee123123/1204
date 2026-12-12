@@ -1,9 +1,9 @@
-import { accessTypeLabels, endingOptions, hardExclusionOptions } from "./data/mock-data.js?v=detail-tags-empty-preferences-20261212";
+import { accessTypeLabels, endingOptions, hardExclusionOptions } from "./data/mock-data.js?v=community-reviews-20261212";
 import { firebaseAuth, googleProvider, firestore } from "./firebase/firebase-client.js";
 import { FirebaseAuthService } from "./services/firebase-auth-service.js?v=auth-account-picker-20261212";
-import { FirebaseRepository } from "./services/firebase-repository.js?v=title-tag-requests-20261212";
-import { CatalogService } from "./services/catalog-service.js?v=title-tag-requests-20261212";
-import { LocalRepository } from "./services/local-repository.js?v=title-tag-requests-20261212";
+import { FirebaseRepository } from "./services/firebase-repository.js?v=community-reviews-20261212";
+import { CatalogService } from "./services/catalog-service.js?v=community-reviews-20261212";
+import { LocalRepository } from "./services/local-repository.js?v=community-reviews-20261212";
 import { getRecommendations } from "./services/recommendation-engine.js?v=minimum-three-matches";
 
 const app = document.querySelector("#app");
@@ -31,7 +31,15 @@ if (!repositoryReady || !authReady) {
   repository.connectionError ||= new Error("Firebase 回應時間較長，已先載入本機示範資料。");
 }
 const catalog = new CatalogService(repository, auth);
-const state = { modal: null, editingTitleId: null, editingTagId: null, toastTimer: null };
+const state = {
+  modal: null,
+  editingTitleId: null,
+  editingTagId: null,
+  toastTimer: null,
+  loadedTitleReviews: new Set(),
+  loadingTitleReviews: new Set(),
+  titleReviewLoadErrors: new Map()
+};
 
 const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
@@ -280,6 +288,7 @@ function renderDetail(id) {
   const preferredTagIds = new Set(profile().preferences.genres || []);
   const matchingPreferenceTags = titleTags.filter(tag => preferredTagIds.has(tag.id));
   const myTagRequests = getUser() ? catalog.listTitleTagRequests().filter(item => item.titleId === title.id && item.requester === getUser().email) : [];
+  const titleReviewsMarkup = renderTitleReviews(title);
   const relatedTitles = title.seriesGroupId
     ? catalog.listTitles().filter(item => item.id !== title.id && item.status === "published" && item.seriesGroupId === title.seriesGroupId)
     : title.seriesGroupName
@@ -305,9 +314,72 @@ function renderDetail(id) {
     '<button class="btn btn-primary btn-block" data-action="toggle-favorite" data-id="' + esc(title.id) + '">' + (interaction.favorite ? "✓ 已收藏稍後觀看" : "+ 收藏稍後觀看") + '</button>' +
     '<button class="btn btn-secondary btn-block spacer-top" data-action="toggle-watched" data-id="' + esc(title.id) + '">' + (interaction.watched ? "已看過 ✓" : "看過了") + '</button>' +
     '<button class="btn btn-quiet btn-block spacer-top" data-action="not-suitable" data-id="' + esc(title.id) + '">不合喜好</button></div></aside></div>' +
+    titleReviewsMarkup +
     (relatedTitles.length ? '<section class="series-section"><div class="results-heading"><div><p class="eyebrow">MORE FROM THIS STORY WORLD</p><h2>同系列作品</h2><p>' + esc(title.seriesGroupName || "同一系列") + ' · ' + relatedTitles.length + ' 部其他作品</p></div></div><div class="series-grid">' +
       relatedTitles.map(item => '<a class="series-card" href="#/detail/' + encodeURIComponent(item.id) + '"><div class="poster-art ' + esc(item.art || "tide") + '"></div><span class="series-card-type">' + titleTypeName(item) + ' · ' + esc(item.releaseYear) + '</span><strong>' + esc(item.title) + '</strong><span class="series-card-meta">' + esc(formatLength(item)) + '</span></a>').join("") +
       '</div></section>' : "") + '</main>';
+}
+
+function renderTitleReviews(title) {
+  const titleId = title.id;
+  const user = getUser();
+  if (!user) {
+    return '<section class="community-reviews"><div class="review-section-heading"><div><p class="eyebrow">COMMUNITY REVIEWS</p><h2>使用者評分與心得</h2></div></div>' +
+      '<div class="empty-state review-empty"><p>登入後可查看其他帳號的評分與心得。</p><button class="btn btn-primary btn-small" data-action="open-login">登入查看心得</button></div></section>';
+  }
+  if (!state.loadedTitleReviews.has(titleId) && !state.loadingTitleReviews.has(titleId) && !state.titleReviewLoadErrors.has(titleId)) {
+    state.loadingTitleReviews.add(titleId);
+    void catalog.loadTitleReviews(titleId).then(() => {
+      state.loadingTitleReviews.delete(titleId);
+      state.loadedTitleReviews.add(titleId);
+      render();
+    }).catch(error => {
+      state.loadingTitleReviews.delete(titleId);
+      state.titleReviewLoadErrors.set(titleId, error);
+      render();
+    });
+  }
+
+  const loaded = state.loadedTitleReviews.has(titleId);
+  const reviews = loaded ? catalog.listTitleReviews(titleId) : [];
+  const ownReview = user ? reviews.find(item => item.authorUid === user.uid) : null;
+  const average = reviews.length
+    ? (reviews.reduce((total, item) => total + Number(item.rating || 0), 0) / reviews.length).toFixed(1)
+    : null;
+  const form = isAdmin()
+    ? '<p class="small muted review-role-note">管理者不能發表或按讚，但可刪除不適當的使用者心得。</p>'
+    : !user
+      ? '<div class="review-login-note"><p class="small muted">登入後可評分、發表心得及對其他使用者按讚。</p><button class="btn btn-primary btn-small" data-action="open-login">登入以發表心得</button></div>'
+      : loaded
+        ? '<form id="title-review-form" class="review-form"><input type="hidden" name="titleId" value="' + esc(titleId) + '">' +
+          '<div class="field"><label for="review-rating">我的評分</label><select id="review-rating" name="rating" required><option value="" disabled ' + (ownReview ? "" : "selected") + '>選擇 1 至 10 分</option>' +
+          Array.from({ length: 10 }, (_, index) => index + 1).map(score => '<option value="' + score + '" ' + (Number(ownReview?.rating) === score ? "selected" : "") + '>' + score + ' 分</option>').join("") + '</select></div>' +
+          '<div class="field full"><label for="review-body">心得</label><textarea id="review-body" name="body" required minlength="5" maxlength="600" placeholder="分享你對這部作品的看法（5 至 600 字）">' + esc(ownReview?.body || "") + '</textarea></div>' +
+          '<div class="review-form-actions"><button class="btn btn-primary btn-small" type="submit">' + (ownReview ? "更新我的心得" : "送出評分與心得") + '</button>' +
+          (ownReview ? '<button class="btn btn-quiet btn-small" type="button" data-action="delete-title-review" data-id="' + esc(ownReview.id) + '" data-title-id="' + esc(titleId) + '">刪除我的心得</button>' : '') + '</div></form>'
+        : '<p class="small muted">正在載入作品心得…</p>';
+  const cards = reviews.map(review => {
+    const likedBy = review.likedBy || [];
+    const liked = Boolean(user && likedBy.includes(user.uid));
+    const canLike = Boolean(user && !isAdmin() && review.authorUid !== user.uid);
+    const canDelete = Boolean(user && (isAdmin() || review.authorUid === user.uid));
+    const likeControl = canLike
+      ? '<button class="btn btn-quiet btn-small" data-action="toggle-title-review-like" data-id="' + esc(review.id) + '" data-title-id="' + esc(titleId) + '" aria-pressed="' + liked + '">' + (liked ? "♥ 已按讚" : "♡ 按讚") + ' · ' + likedBy.length + '</button>'
+      : !user
+        ? '<button class="btn btn-quiet btn-small" data-action="open-login">♡ 登入後按讚 · ' + likedBy.length + '</button>'
+        : '<span class="review-like-count">♡ ' + likedBy.length + '</span>';
+    return '<article class="panel review-card"><div class="review-card-heading"><div><strong>' + (user?.uid === review.authorUid ? "我的心得" : "幕友") + '</strong><span class="review-date">' + esc(localDate(review.createdAt)) + (review.updatedAt !== review.createdAt ? " · 已編輯" : "") + '</span></div><span class="review-score">' + esc(review.rating) + ' / 10</span></div>' +
+      '<p class="review-body">' + esc(review.body).replace(/\n/g, "<br>") + '</p><div class="review-card-actions">' + likeControl +
+      (canDelete ? '<button class="btn btn-quiet btn-small" data-action="delete-title-review" data-id="' + esc(review.id) + '" data-title-id="' + esc(titleId) + '">' + (isAdmin() ? "管理者刪除" : "刪除") + '</button>' : '') + '</div></article>';
+  }).join("");
+  const loadError = state.titleReviewLoadErrors.get(titleId);
+  const list = loaded
+    ? (reviews.length ? '<div class="review-list">' + cards + '</div>' : '<div class="empty-state review-empty"><h3>還沒有人分享心得</h3><p>可以先留下第一則評分與心得。</p></div>')
+    : loadError
+      ? '<div class="empty-state review-empty"><p>心得暫時無法載入。</p><button class="btn btn-secondary btn-small" data-action="retry-title-reviews" data-id="' + esc(titleId) + '">重新載入</button></div>'
+      : '<p class="small muted">正在載入作品心得…</p>';
+  return '<section class="community-reviews"><div class="review-section-heading"><div><p class="eyebrow">COMMUNITY REVIEWS</p><h2>使用者評分與心得</h2></div><div class="review-average"><strong>' + (average || "—") + '</strong><span>' + (average ? "/ 10" : "尚無評分") + '</span><small>' + reviews.length + ' 則心得</small></div></div>' +
+    '<div class="panel review-composer">' + form + '</div>' + list + '</section>';
 }
 
 function renderTitleTagRequest(id) {
@@ -633,6 +705,27 @@ app.addEventListener("click", async event => {
     notify(action === "toggle-favorite" ? "已更新收藏清單。" : "已更新看過狀態。");
     return render();
   }
+  if (action === "retry-title-reviews") {
+    state.titleReviewLoadErrors.delete(id);
+    state.loadedTitleReviews.delete(id);
+    return render();
+  }
+  if (action === "toggle-title-review-like") {
+    try {
+      await catalog.toggleTitleReviewLike(target.dataset.titleId, id);
+      render();
+    } catch (error) { notify(error.message || "按讚失敗，請稍後再試。", true); }
+    return;
+  }
+  if (action === "delete-title-review") {
+    if (!window.confirm("確定刪除此心得？此操作無法復原。")) return;
+    try {
+      await catalog.deleteTitleReview(target.dataset.titleId, id);
+      notify("心得已刪除。");
+      render();
+    } catch (error) { notify(error.message || "刪除心得失敗，請稍後再試。", true); }
+    return;
+  }
   if (action === "not-suitable") {
     await toggleInteraction(id, "notSuitable");
     notify("已更新不合喜好回饋，推薦會避開這部作品。");
@@ -779,6 +872,12 @@ app.addEventListener("submit", async event => {
       await catalog.submitTitleTagRequest(titleId, data.getAll("tagIds"));
       notify("作品標籤建議已送出，管理員審核後會更新作品頁。");
       return go("detail/" + encodeURIComponent(titleId));
+    }
+    if (formId === "title-review-form") {
+      const titleId = String(data.get("titleId") || "");
+      await catalog.submitTitleReview(titleId, data.get("rating"), data.get("body"));
+      notify("評分與心得已儲存。");
+      return render();
     }
     if (formId === "title-request-form") {
       await catalog.submitTitleRequest({

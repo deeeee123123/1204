@@ -1,4 +1,4 @@
-import { defaultPreferences, mergeSeedCatalog, ownerEmail, platforms, seedTitles, sharedTags } from "../data/mock-data.js?v=detail-tags-empty-preferences-20261212";
+import { defaultPreferences, mergeSeedCatalog, ownerEmail, platforms, seedTitles, sharedTags } from "../data/mock-data.js?v=community-reviews-20261212";
 
 const STORAGE_KEY = "muse-picks-demo-v1";
 
@@ -14,6 +14,7 @@ const initialState = () => ({
   tagRequests: [],
   titleTagRequests: [],
   titleRequests: [],
+  titleReviews: [],
   reports: [],
   auditLog: [],
   sessionEmail: null
@@ -127,6 +128,19 @@ export class LocalRepository {
       if (catalog) state.catalog = catalog;
     });
   }
+  getTitleReviews(titleId) { return this.readState().titleReviews.filter(item => item.titleId === titleId).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))); }
+  loadTitleReviews(titleId) { return Promise.resolve(this.getTitleReviews(titleId)); }
+  addTitleReview(item) { return this.update(state => { state.titleReviews = [item, ...state.titleReviews.filter(existing => existing.id !== item.id)]; }); }
+  updateTitleReview(item) { return this.update(state => { state.titleReviews = state.titleReviews.map(existing => existing.id === item.id ? item : existing); }); }
+  toggleTitleReviewLike(titleId, reviewId, uid, currentlyLiked) {
+    return this.update(state => {
+      state.titleReviews = state.titleReviews.map(item => item.id !== reviewId ? item : {
+        ...item,
+        likedBy: currentlyLiked ? (item.likedBy || []).filter(value => value !== uid) : [...new Set([...(item.likedBy || []), uid])]
+      });
+    });
+  }
+  deleteTitleReview(titleId, reviewId) { return this.update(state => { state.titleReviews = state.titleReviews.filter(item => item.id !== reviewId); }); }
   getReports() { return this.readState().reports; }
   saveReports(items) { return this.update(state => { state.reports = items; }); }
   addReport(item) { return this.saveReports([item, ...this.getReports()]); }

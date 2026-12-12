@@ -23,6 +23,7 @@
 - `admins/{uid}`、`adminInvites/{email}`：管理者角色和擁有者的邀請名單。
 - `tagRequests/{requestId}`：共用分類申請。
 - `titleTagRequests/{requestId}`：使用者針對單一作品提出的共用標籤建議，由管理員審核；核准時會一併更新作品目錄。
+- `titleReviews/{reviewId}`：登入使用者對作品的 1–10 分評分、心得與按讚紀錄；管理者可刪除心得，不能發表或按讚。
 - `reports/{reportId}`：作品資料回報。
 - `auditLog/{entryId}`：管理操作紀錄。
 

@@ -1,14 +1,18 @@
 import {
+  arrayRemove,
+  arrayUnion,
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
   query,
   setDoc,
+  updateDoc,
   where,
   writeBatch
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-import { defaultPreferences, mergeSeedCatalog } from "../data/mock-data.js?v=detail-tags-empty-preferences-20261212";
+import { defaultPreferences, mergeSeedCatalog } from "../data/mock-data.js?v=community-reviews-20261212";
 
 const clone = value => JSON.parse(JSON.stringify(value));
 const defaultProfile = () => ({ preferences: clone(defaultPreferences), interactions: {}, privateTags: [] });
@@ -30,6 +34,7 @@ export class FirebaseRepository {
     this.tagRequests = [];
     this.titleTagRequests = [];
     this.titleRequests = [];
+    this.titleReviews = new Map();
     this.reports = [];
     this.auditLog = [];
     this.adminEmails = [];
@@ -277,6 +282,41 @@ export class FirebaseRepository {
       this.catalog = clone(catalog);
       this.catalogExists = true;
     }
+  }
+  getTitleReviews(titleId) { return clone(this.titleReviews.get(titleId) || []); }
+  async loadTitleReviews(titleId) {
+    const snapshot = await getDocs(query(collection(this.firestore, "titleReviews"), where("titleId", "==", titleId)));
+    const items = rows(snapshot).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    this.titleReviews.set(titleId, items);
+    return clone(items);
+  }
+  async addTitleReview(item) {
+    await setDoc(doc(this.firestore, "titleReviews", item.id), clean(item));
+    const items = this.titleReviews.get(item.titleId) || [];
+    this.titleReviews.set(item.titleId, [clone(item), ...items.filter(existing => existing.id !== item.id)]);
+  }
+  async updateTitleReview(item) {
+    await updateDoc(doc(this.firestore, "titleReviews", item.id), {
+      rating: item.rating,
+      body: item.body,
+      updatedAt: item.updatedAt
+    });
+    const items = this.titleReviews.get(item.titleId) || [];
+    this.titleReviews.set(item.titleId, items.map(existing => existing.id === item.id ? clone(item) : existing));
+  }
+  async toggleTitleReviewLike(titleId, reviewId, uid, currentlyLiked) {
+    await updateDoc(doc(this.firestore, "titleReviews", reviewId), {
+      likedBy: currentlyLiked ? arrayRemove(uid) : arrayUnion(uid)
+    });
+    const items = this.titleReviews.get(titleId) || [];
+    this.titleReviews.set(titleId, items.map(item => item.id === reviewId
+      ? { ...item, likedBy: currentlyLiked ? (item.likedBy || []).filter(value => value !== uid) : [...new Set([...(item.likedBy || []), uid])] }
+      : item));
+  }
+  async deleteTitleReview(titleId, reviewId) {
+    await deleteDoc(doc(this.firestore, "titleReviews", reviewId));
+    const items = this.titleReviews.get(titleId) || [];
+    this.titleReviews.set(titleId, items.filter(item => item.id !== reviewId));
   }
   async saveTagRequests(items) {
     const batch = writeBatch(this.firestore);

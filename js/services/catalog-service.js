@@ -50,6 +50,8 @@ export class CatalogService {
   saveProfile(identity, profile) { return this.repository.saveProfile(identity, profile); }
   listTagRequests() { return this.repository.getTagRequests(); }
   listTitleTagRequests() { return this.repository.getTitleTagRequests(); }
+  listTitleReviews(titleId) { return this.repository.getTitleReviews(titleId); }
+  loadTitleReviews(titleId) { return this.repository.loadTitleReviews(titleId); }
   listTitleRequests() { return this.repository.getTitleRequests(); }
   listReports() { return this.repository.getReports(); }
   listAdmins() { return this.repository.getAdminEmails(); }
@@ -263,6 +265,57 @@ export class CatalogService {
       ? this.repository.saveReviewedTitleTagRequest(item, catalog)
       : Promise.all([this.repository.updateTitleTagRequest(item), catalog ? this.repository.saveCatalog(catalog) : Promise.resolve()]);
     return Promise.resolve(save).then(() => this.audit(reviewer.email, "作品標籤申請" + (decision === "approved" ? "核准" : "退回"), "titleTagRequest", requestId));
+  }
+
+  submitTitleReview(titleId, rating, body) {
+    const user = this.auth.currentUser();
+    if (!user?.uid || !user.email) throw new Error("發表評分與心得前，請先登入 Google 帳號。");
+    if (this.auth.isAdmin?.(user.email)) throw new Error("管理者不能發表或編輯作品心得。");
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(String(titleId || ""))) throw new Error("作品識別碼格式無效。");
+    const title = this.repository.getCatalog().titles.find(item => item.id === titleId && item.status === "published");
+    if (!title) throw new Error("找不到可評論的上架作品。");
+    const score = Number(rating);
+    if (!Number.isInteger(score) || score < 1 || score > 10) throw new Error("請選擇 1 至 10 分。");
+    const text = String(body || "").trim();
+    if (text.length < 5 || text.length > 600) throw new Error("心得請輸入 5 至 600 個字。");
+    const existing = this.repository.getTitleReviews(titleId).find(item => item.authorUid === user.uid);
+    const now = new Date().toISOString();
+    const item = {
+      ...(existing || {}),
+      id: existing?.id || "review-" + titleId + "-" + user.uid,
+      titleId,
+      titleName: title.title,
+      authorUid: user.uid,
+      authorName: "使用者",
+      rating: score,
+      body: text,
+      likedBy: existing?.likedBy || [],
+      createdAt: existing?.createdAt || now,
+      updatedAt: now
+    };
+    return existing ? this.repository.updateTitleReview(item) : this.repository.addTitleReview(item);
+  }
+
+  toggleTitleReviewLike(titleId, reviewId) {
+    const user = this.auth.currentUser();
+    if (!user?.uid) throw new Error("登入後才能對心得按讚。");
+    if (this.auth.isAdmin?.(user.email)) throw new Error("管理者不能對心得按讚。");
+    const review = this.repository.getTitleReviews(titleId).find(item => item.id === reviewId);
+    if (!review) throw new Error("找不到這則心得，請重新整理頁面。");
+    if (review.authorUid === user.uid) throw new Error("不能對自己的心得按讚。");
+    const currentlyLiked = (review.likedBy || []).includes(user.uid);
+    return this.repository.toggleTitleReviewLike(titleId, reviewId, user.uid, currentlyLiked);
+  }
+
+  deleteTitleReview(titleId, reviewId) {
+    const user = this.auth.currentUser();
+    if (!user?.uid) throw new Error("登入後才能刪除心得。");
+    const review = this.repository.getTitleReviews(titleId).find(item => item.id === reviewId);
+    if (!review) throw new Error("找不到這則心得，請重新整理頁面。");
+    const admin = Boolean(this.auth.isAdmin?.(user.email));
+    if (!admin && review.authorUid !== user.uid) throw new Error("只能刪除自己的心得。");
+    return Promise.resolve(this.repository.deleteTitleReview(titleId, reviewId)).then(() =>
+      admin ? this.audit(user.email, "刪除使用者心得", "titleReview", reviewId) : undefined);
   }
 
   saveTitle(titleInput) {
